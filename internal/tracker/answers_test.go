@@ -2,6 +2,7 @@
 package tracker
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/zekihan/subscription-tracker/internal/date"
 	"github.com/zekihan/subscription-tracker/internal/money"
+	"github.com/zekihan/subscription-tracker/internal/store"
 )
 
 // recordYears records five years of a plan: a receipt and a statement line
@@ -322,5 +324,41 @@ func TestZeroIsNoDifference(t *testing.T) {
 		{"amount":"109.90","currency":"TRY","date":"2026-11-05"}]}`)
 	fixture.check(fixture.must("get_overview", `{}`), map[string]any{
 		"to_check.len": 1, "to_check.0.type": "differs", "to_check.0.charge.date": "2026-11-05",
+	})
+}
+
+func TestAMissingBillAtTheRateOfItsDate(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+
+	err := fixture.store.Write(t.Context(), func(ctx context.Context, tx *store.Tx) error {
+		var stored []store.Rate
+
+		for on := day("2026-09-01"); on <= day("2026-12-28"); on++ {
+			rate := "40"
+			if on >= day("2026-12-01") {
+				rate = "50"
+			}
+
+			stored = append(stored, store.Rate{Currency: "USD", Date: on, Rate: rate})
+		}
+
+		return tx.SaveRates(ctx, stored, store.RateRange{
+			Currency: "USD", First: day("2026-09-01"), Last: day("2026-12-28"),
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.add("cloud", `{"name":"Cloud","kind":"variable","currency":"USD",
+		"interval_unit":"month","first_charge_on":"2026-10-15"}`)
+	fixture.must(OpRecordCharges, `{"id":"{cloud}","charges":[
+		{"amount":"10","currency":"USD","date":"2026-10-15"}]}`)
+	fixture.check(fixture.must("get_overview", `{}`), map[string]any{
+		"to_check.0.missing.0.billing_date": "2026-11-15",
+		"to_check.0.missing.0.about.text":   "400,00 TRY",
+		"to_check.0.missing.1.about.text":   "500,00 TRY",
 	})
 }

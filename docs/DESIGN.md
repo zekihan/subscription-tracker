@@ -321,7 +321,8 @@ The list is worked out from the data, so a line disappears when its cause does.
 
 Totals are in TRY. A charge uses the amount of its statement line if it has one, and
 otherwise its receipt at the exchange rate of the receipt's date. Estimates and upcoming
-charges use the latest rate. Each charge is converted and rounded before it is added.
+charges use the latest rate, and what a missing past bill was about uses the rate of its
+date. Each charge is converted and rounded before it is added.
 
 Daily rates come from version 2 of the [Frankfurter](https://frankfurter.dev) API, which
 has one for every calendar day. Version 1 skips weekends and holidays. The API needs no

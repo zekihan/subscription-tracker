@@ -660,6 +660,11 @@ func (sub *Subscription) AtLatestRate(amount int64, currency string) *int64 {
 	return rounded(sub.toHomeNow(integer(amount), currency))
 }
 
+// AtRateOf converts an amount to TRY at the rate of a day, or returns nil.
+func (sub *Subscription) AtRateOf(on date.Date, amount int64, currency string) *int64 {
+	return rounded(sub.toHome(integer(amount), currency, on))
+}
+
 // Open returns the billing dates from tomorrow on that nothing has been paid
 // for yet.
 func (sub *Subscription) Open(today date.Date) []Billing {

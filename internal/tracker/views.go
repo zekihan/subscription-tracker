@@ -278,7 +278,10 @@ func (sub *subscription) missingView(billing rules.Billing) Missing {
 		SubscriptionID: sub.row.ID, Name: sub.row.Name, BillingDate: billing.On, About: nil,
 	}
 	if amount := sub.Expected(billing.Price); amount != nil {
-		view.About = optionalMoney(sub.AtLatestRate(*amount, billing.Price.Currency), money.Home)
+		view.About = optionalMoney(
+			sub.AtRateOf(billing.On, *amount, billing.Price.Currency),
+			money.Home,
+		)
 	}
 
 	return view

@@ -125,7 +125,7 @@ interface Waiting {
   answers: ("pair" | "add" | "replace" | "dismiss")[];
 }
 
-interface Missing { subscription_id: string; name: string; billing_date: string; about: Money | null }
+interface Missing { subscription_id: string; name: string; billing_date: string; about: Money | null }  // about: in TRY, at the rate of that date
 
 interface Upcoming extends Coming {
   subscription_id: string;
