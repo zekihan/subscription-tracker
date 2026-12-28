@@ -27,8 +27,36 @@ type ChangePriceInput struct {
 type PriceOutput struct {
 	Changed
 
+	// Note says what became of the last billing date before the new price, when
+	// the billing day isn't the same.
+	Note         *string      `json:"note"`
 	Price        Price        `json:"price"`
 	Subscription Subscription `json:"subscription"`
+}
+
+// oldDateNote says whether the last date on the old billing day still counts,
+// because only the owner knows whether it was charged.
+func (current *state) oldDateNote(sub *subscription, price *rules.Price) *string {
+	old := sub.OldDateBefore(price)
+	if old == nil {
+		return nil
+	}
+
+	on, first := current.dayText(old.On), current.dayText(price.First)
+
+	switch {
+	case old.Moved:
+		return new(on + " is no longer a billing date.")
+	case old.On > current.today || old.Price.Kind != rules.Fixed && !old.Paid:
+		return new(on + " is still a billing date.")
+	case !old.Paid:
+		return new(on + " still counts as paid. Record 0 for it if it wasn't taken.")
+	case price.First <= current.today && price.Kind == rules.Fixed && !old.NewPaid:
+		return new(on + " is paid, and " + first + " counts as well. Record 0 for " + first +
+			" if there was only one charge.")
+	default:
+		return nil
+	}
 }
 
 // ChangePrice adds a price from a day on. Earlier months keep the old one.
@@ -106,7 +134,8 @@ func (current *state) savePrice(
 	result, err := current.commit(ctx, op, sub.row.Name+": "+text, sub.row.ID)
 
 	return PriceOutput{
-		Changed: result, Price: sub.priceView(price), Subscription: current.view(sub),
+		Changed: result, Note: current.oldDateNote(sub, price), Price: sub.priceView(price),
+		Subscription: current.view(sub),
 	}, err
 }
 
@@ -204,6 +233,8 @@ func (svc *Service) RemovePrice(ctx context.Context, input *PriceIDInput) (Price
 			sub.row.Name+": "+amountText(price)+" from "+current.dayText(price.First)+" removed",
 			sub.row.ID)
 
-		return PriceOutput{Changed: result, Price: view, Subscription: current.view(sub)}, err
+		return PriceOutput{
+			Changed: result, Note: nil, Price: view, Subscription: current.view(sub),
+		}, err
 	})
 }

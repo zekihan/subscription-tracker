@@ -1,3 +1,4 @@
+//nolint:tagliatelle // Wire names are snake_case.
 package tracker
 
 import (
@@ -15,6 +16,9 @@ const (
 	// How many charges of a subscription one answer has, beside
 	// those that wait. A year of a weekly plan fits.
 	maxShown = 60
+	// How many lines to check the overview has, and how many of them are for
+	// charges that wait when there are many of both.
+	maxToCheck, minWaiting = 40, 20
 	// How many upcoming lines one answer has.
 	maxUpcoming = 100
 )
@@ -25,6 +29,28 @@ type OlderCharges struct {
 	To      date.Date `json:"to"`
 	Count   int       `json:"count"`
 	Removed int       `json:"removed"`
+}
+
+// pages keeps the newest entries of a period, whole days of them.
+type pages struct {
+	shown period
+	last  date.Date
+	count int
+}
+
+// has reports whether an entry is shown. Entries come newest first.
+func (page *pages) has(on date.Date) bool {
+	if on < page.shown.from || page.count >= maxShown && on != page.last {
+		// The rest is older.
+		page.shown.from = date.Max
+
+		return false
+	}
+
+	page.last = on
+	page.count++
+
+	return true
 }
 
 func (older *OlderCharges) add(on date.Date) {
@@ -68,7 +94,15 @@ func (input *GetInput) period(today date.Date) (period, error) {
 // many older ones there are, or returns nil.
 func (detail *SubscriptionDetail) show(shown period) *OlderCharges {
 	older := OlderCharges{From: date.Max, To: date.Min, Count: 0, Removed: 0}
-	kept := 0
+	charges, removed := pages{
+		shown: shown,
+		last:  0,
+		count: 0,
+	}, pages{
+		shown: shown,
+		last:  0,
+		count: 0,
+	}
 
 	detail.Charges = slices.DeleteFunc(detail.Charges, func(charge Charge) bool {
 		switch {
@@ -76,9 +110,7 @@ func (detail *SubscriptionDetail) show(shown period) *OlderCharges {
 			return false
 		case charge.Date > shown.to:
 			return true
-		case charge.Date >= shown.from && kept < maxShown:
-			kept++
-
+		case charges.has(charge.Date):
 			return false
 		}
 
@@ -88,8 +120,6 @@ func (detail *SubscriptionDetail) show(shown period) *OlderCharges {
 		return true
 	})
 
-	kept = 0
-
 	slices.SortStableFunc(detail.Removed, func(left, right Record) int {
 		return cmp.Compare(right.Date, left.Date)
 	})
@@ -98,9 +128,7 @@ func (detail *SubscriptionDetail) show(shown period) *OlderCharges {
 		switch {
 		case record.Date > shown.to:
 			return true
-		case record.Date >= shown.from && kept < maxShown:
-			kept++
-
+		case removed.has(record.Date):
 			return false
 		}
 
@@ -149,4 +177,53 @@ func nearest(lines []Upcoming) ([]Upcoming, *LaterCharges) {
 	slices.Reverse(left)
 
 	return left, &later
+}
+
+// MoreToCheck says how many lines about a subscription, or about a payment
+// method, the overview leaves out.
+type MoreToCheck struct {
+	SubscriptionID *string `json:"subscription_id"`
+	Name           string  `json:"name"`
+	Count          int     `json:"count"`
+}
+
+// mostUrgent puts the charges that wait first, the oldest first, and leaves out
+// what is too much for one answer.
+func mostUrgent(lines []ToCheck) ([]ToCheck, []MoreToCheck) {
+	var waiting, others []ToCheck
+
+	for index := range lines {
+		if lines[index].Type == CheckWaiting {
+			waiting = append(waiting, lines[index])
+		} else {
+			others = append(others, lines[index])
+		}
+	}
+
+	slices.SortStableFunc(waiting, func(left, right ToCheck) int {
+		return cmp.Compare(left.Charge.Date, right.Charge.Date)
+	})
+
+	shown := min(len(waiting), max(maxToCheck-len(others), minWaiting))
+	rest := min(len(others), maxToCheck-shown)
+	more := []MoreToCheck{}
+
+	left := slices.Concat(waiting[shown:], others[rest:])
+	for place := range left {
+		line := &left[place]
+
+		index := slices.IndexFunc(more, func(known MoreToCheck) bool {
+			return known.Name == line.Name && samePointer(known.SubscriptionID, line.SubscriptionID)
+		})
+		if index < 0 {
+			index = len(more)
+			more = append(more, MoreToCheck{
+				SubscriptionID: line.SubscriptionID, Name: line.Name, Count: 0,
+			})
+		}
+
+		more[index].Count++
+	}
+
+	return append(append([]ToCheck{}, waiting[:shown]...), others[:rest]...), more
 }

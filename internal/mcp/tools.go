@@ -179,7 +179,8 @@ func readTools() []tool {
 		{
 			name: "get_overview",
 			description: "What the owner's home screen shows: charged so far this month and still to come (to_come_unknown names what is due without a known amount), the estimated cost per month " +
-				"with yearly prices spread out, what needs an answer (to_check, never filtered), and the upcoming charges. Start here for " +
+				"with yearly prices spread out, what needs an answer (to_check, never filtered, 40 lines at most; to_check_more counts the rest, which " +
+				"get_subscription has), and the upcoming charges. Start here for " +
 				"general questions.",
 			input: object(map[string]any{"tag": text("Only subscriptions with this tag.")}),
 		},
@@ -285,7 +286,8 @@ func subscriptionTools() []tool {
 			name: "change_price",
 			description: "The price or plan changed: adds a price from a day on, and earlier months keep the old one. Send only the parts that " +
 				"change. The billing day stays, so \"goes up in January\" starts on the first billing date in January. Use first_charge_on " +
-				"instead of from when the plan bills on another day from then on. A date before the first price adds an older one.",
+				"instead of from when the plan bills on another day from then on. A date before the first price adds an older one. Tell the owner what " +
+				"note says about the last date on the old billing day.",
 			input: object(with(priceFields(), map[string]any{
 				"id": id("subscription"),
 				"from": text(
@@ -299,7 +301,7 @@ func subscriptionTools() []tool {
 		{
 			name: "update_price",
 			description: "A price was entered wrongly: corrects a current or old one, and the months it covers recalculate. Get the price_id from " +
-				"get_subscription. For a real increase use change_price.",
+				"get_subscription. For a real increase use change_price. Tell the owner what note says about the last date on the old billing day.",
 			input: object(with(priceFields(), map[string]any{
 				"price_id":        id("price"),
 				"first_charge_on": text("Corrected first charge date. The billing day follows it."),

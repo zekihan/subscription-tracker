@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -123,7 +124,8 @@ func typeRule(want reflect.Type) string {
 	}
 }
 
-// UnmarshalJSON decodes each entry on its own, to name every wrong one.
+// UnmarshalJSON decodes each entry on its own and keeps what is wrong with it,
+// to name it together with wrong values.
 func (input *RecordInput) UnmarshalJSON(data []byte) error {
 	var outer struct {
 		ID      string            `json:"id"`
@@ -135,15 +137,34 @@ func (input *RecordInput) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	var found problems
-
 	input.ID, input.Charges = outer.ID, make([]ChargeInput, len(outer.Charges))
+	input.wrong = make([]*Error, len(outer.Charges))
+
 	for index, entry := range outer.Charges {
 		err = decodeStrictly(entry, &input.Charges[index])
 		if err != nil {
-			found.at("charges", index, inputError(err))
+			input.wrong[index] = inputError(err)
 		}
 	}
 
-	return found.refusal()
+	return nil
+}
+
+// problemsOf returns what is wrong with an entry: a field of the wrong type or
+// an unknown one, and then the values of the others.
+func (input *RecordInput) problemsOf(index int, values []error) []error {
+	if index >= len(input.wrong) || input.wrong[index] == nil {
+		return values
+	}
+
+	wrong := input.wrong[index]
+	if wrong.field == wholeInput {
+		return []error{wrong}
+	}
+
+	return append([]error{wrong}, slices.DeleteFunc(values, func(err error) bool {
+		refusal, ok := errors.AsType[*Error](err)
+
+		return ok && refusal.field == wrong.field
+	})...)
 }

@@ -64,6 +64,7 @@ func (svc *Service) GetOverview(ctx context.Context, input *OverviewInput) (Over
 		}
 
 		month := current.month(subs, current.today.Month(), false)
+		lines, more := mostUrgent(current.toCheck())
 		overview := Overview{
 			Today:            current.today,
 			Month:            month.Month,
@@ -76,7 +77,8 @@ func (svc *Service) GetOverview(ctx context.Context, input *OverviewInput) (Over
 			ToComeUnknown:    month.Unknown,
 			NotConverted:     month.NotConverted,
 			RatesFrom:        current.ratesFrom(subs),
-			ToCheck:          current.toCheck(),
+			ToCheck:          lines,
+			ToCheckMore:      more,
 			Upcoming:         current.upcoming(subs, rules.UpcomingDays),
 		}
 

@@ -1,0 +1,162 @@
+//nolint:forcetypeassert // A wrong shape fails the test.
+package tracker
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestMovedBillingDayIsNamed(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, before, input, note, november string
+	}{
+		{
+			"near", ``, `"first_charge_on":"2026-11-20"`,
+			"5 November is no longer a billing date.", "100,00 TRY",
+		},
+		{
+			"near, paid early", `{"date":"2026-11-09","amount":"100","currency":"TRY"}`,
+			`"first_charge_on":"2026-11-20"`, "5 November is no longer a billing date.", "100,00 TRY",
+		},
+		{
+			"far", ``, `"first_charge_on":"2026-11-25"`,
+			"5 November still counts as paid. Record 0 for it if it wasn't taken.", "200,00 TRY",
+		},
+		{
+			"far, paid", `{"date":"2026-11-09","amount":"100","currency":"TRY"}`,
+			`"first_charge_on":"2026-11-25"`,
+			"5 November is paid, and 25 November counts as well. " +
+				"Record 0 for 25 November if there was only one charge.", "200,00 TRY",
+		},
+		{
+			"with another amount", ``, `"first_charge_on":"2026-11-10","amount":"120"`,
+			"5 November still counts as paid. Record 0 for it if it wasn't taken.", "220,00 TRY",
+		},
+		{
+			"ahead", ``, `"first_charge_on":"2027-01-28"`, "5 January 2027 is still a billing date.",
+			"100,00 TRY",
+		},
+		{"same day", ``, `"amount":"120"`, "", "100,00 TRY"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newApp(t)
+			fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+				"first_charge_on":"2026-01-05"}`)
+
+			if test.before != "" {
+				fixture.must(OpRecordCharges, `{"id":"{plan}","charges":[`+test.before+`]}`)
+			}
+
+			var note any
+			if test.note != "" {
+				note = test.note
+			}
+
+			change := `{"id":"{plan}",` + test.input + `}`
+			fixture.check(fixture.must(OpChangePrice, change),
+				map[string]any{"changed": true, "note": note})
+			fixture.check(fixture.must(OpChangePrice, change),
+				map[string]any{"changed": false, "note": note})
+			fixture.check(
+				fixture.must("monthly_costs", `{"from":"2026-11","to":"2026-11"}`),
+				map[string]any{"actual_total.text": test.november},
+			)
+		})
+	}
+}
+
+func TestPrintedAmountStaysOut(t *testing.T) {
+	t.Parallel()
+
+	fixture := example(t)
+	line := `{"id":"{aws}","charges":[{"source":"statement","amount":"242.38","currency":"TRY",
+		"date":"2026-12-04","original_amount":"20","original_currency":"USD"}]}`
+	fixture.ids["line"] = at(fixture.must(OpRecordCharges, line), "results.0.charge_ids.0").(string)
+	fixture.must(OpUpdateCharge,
+		`{"charge_id":"{line}","original_amount":null,"original_currency":null}`)
+
+	paired := map[string]any{
+		"subscription.charges.0.receipt.amount.text": "4,70 USD",
+		"subscription.charges.0.cost.text":           "242,38 TRY",
+		"subscription.charges.0.statement.original":  nil,
+	}
+	fixture.check(fixture.must("get_subscription", `{"id":"{aws}"}`), paired)
+	fixture.check(fixture.must(OpRecordCharges, line),
+		map[string]any{"changed": false, "results.0.result": "already recorded"})
+	fixture.check(fixture.must("get_subscription", `{"id":"{aws}"}`), paired)
+}
+
+func TestManyLinesToCheck(t *testing.T) {
+	t.Parallel()
+
+	fixture := example(t)
+
+	for _, month := range []string{"07", "05", "03"} { // None has a billing date near enough.
+		entries := make([]string, 0, 30)
+		for index := range 30 {
+			entries = append(entries, fmt.Sprintf(
+				`{"source":"statement","date":"2026-%s-%02d","amount":"%d","currency":"TRY"}`,
+				month, 1+index%28, 100+index))
+		}
+
+		fixture.must(OpRecordCharges,
+			`{"id":"{domain}","charges":[`+strings.Join(entries, ",")+`]}`)
+	}
+
+	fixture.must(OpRecordCharges, `{"id":"{spotify}","charges":[
+		{"amount":"109.90","currency":"TRY","date":"2026-12-05"}]}`)
+
+	overview := fixture.must("get_overview", `{}`)
+	fixture.check(overview, map[string]any{
+		"to_check.len": 40, "to_check.0.charge.date": "2026-03-01", "to_check.39.type": "differs",
+		"to_check_more.len": 1, "to_check_more.0.subscription_id": fixture.ids["domain"],
+		"to_check_more.0.count": float64(51),
+	})
+
+	waiting := 0
+
+	for _, charge := range at(
+		fixture.must("get_subscription", `{"id":"{domain}"}`), "subscription.charges",
+	).([]any) {
+		if charge.(map[string]any)["waiting"] != nil {
+			waiting++
+		}
+	}
+
+	if waiting != 89 { // One of the 90 is near a billing date.
+		t.Errorf("the subscription has %d of 89 waiting charges", waiting)
+	}
+}
+
+func TestADayIsNeverSplit(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05"}`)
+
+	for part := range 3 {
+		entries := make([]string, 0, 25)
+		for index := range 25 {
+			entries = append(entries, fmt.Sprintf(
+				`{"kind":"extra","source":"statement","date":"2026-10-01","amount":"%d","currency":"TRY"}`,
+				1+25*part+index,
+			))
+		}
+
+		fixture.must(OpRecordCharges, `{"id":"{plan}","charges":[`+strings.Join(entries, ",")+`]}`)
+	}
+
+	first := fixture.must("get_subscription", `{"id":"{plan}"}`)
+	fixture.check(first, map[string]any{
+		"subscription.charges.len": 78, "older_charges.to": "2026-09-05",
+		"older_charges.count": float64(9),
+	})
+	fixture.check(fixture.must("get_subscription", `{"id":"{plan}","charges_to":"2026-09-05"}`),
+		map[string]any{"subscription.charges.len": 9, "older_charges": nil})
+}

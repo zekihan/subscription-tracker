@@ -228,8 +228,10 @@ func TestWrongEntriesAreNamed(t *testing.T) {
 		"charges[0].copies: must be a whole number\n"+
 			"charges[1]: must be an object\n"+
 			"charges[2].curency: is an unknown field")
-	fixture.refuse(OpRecordCharges, `{"id":"{aws}","charges":[{"curency":"USD"}]}`,
-		"charges[0].curency: is an unknown field")
+	fixture.refuse(OpRecordCharges, `{"id":"{aws}","charges":[
+		{"curency":"USD","amount":"1,5"}, {"amount":"5","currency":"USD","date":"2026-12-29"}]}`,
+		"charges[0].curency: is an unknown field\ncharges[0].currency: is required\n"+
+			"charges[1].date: must not be in the future")
 
 	// Nothing of a refused call is recorded.
 	fixture.check(fixture.must("get_subscription", `{"id":"{aws}"}`),

@@ -11,28 +11,12 @@ import (
 func summary(tool string, output any) string {
 	switch value := output.(type) {
 	case tracker.Overview:
-		return fmt.Sprintf(
-			"%s so far in %s, %s still to come, about %s a month; %d to check",
-			value.SoFar.Text,
-			value.Month,
-			value.ToCome.Text,
-			value.EstimatedMonthly.Text,
-			len(value.ToCheck),
-		)
+		return overviewSummary(&value)
 	case tracker.ListOutput:
 		return fmt.Sprintf("%d subscriptions, about %s a month",
 			len(value.Subscriptions), value.EstimatedMonthly.Text)
 	case tracker.GetOutput:
-		if value.Subscription == nil {
-			return fmt.Sprintf("%d subscriptions match: ask which one", len(value.Candidates))
-		}
-
-		text := value.Subscription.Name + ", " + value.Subscription.Status
-		if older := value.OlderCharges; older != nil {
-			text += fmt.Sprintf("; %d older charges since %s are left out", older.Count, older.From)
-		}
-
-		return text
+		return detailSummary(&value)
 	case tracker.MonthsOutput:
 		return fmt.Sprintf("%d months: %s charged, %s scheduled",
 			len(value.Months), value.ActualTotal.Text, value.ScheduledTotal.Text)
@@ -47,6 +31,8 @@ func summary(tool string, output any) string {
 		}
 
 		return text
+	case tracker.PriceOutput:
+		return priceSummary(tool, &value)
 	case tracker.AddOutput:
 		return addSummary(&value)
 	case tracker.RecordOutput:
@@ -68,6 +54,40 @@ func summary(tool string, output any) string {
 	default:
 		return tool + " completed"
 	}
+}
+
+func overviewSummary(value *tracker.Overview) string {
+	check := len(value.ToCheck)
+	for _, more := range value.ToCheckMore {
+		check += more.Count
+	}
+
+	return fmt.Sprintf(
+		"%s so far in %s, %s still to come, about %s a month; %d to check",
+		value.SoFar.Text, value.Month, value.ToCome.Text, value.EstimatedMonthly.Text, check,
+	)
+}
+
+func detailSummary(value *tracker.GetOutput) string {
+	if value.Subscription == nil {
+		return fmt.Sprintf("%d subscriptions match: ask which one", len(value.Candidates))
+	}
+
+	text := value.Subscription.Name + ", " + value.Subscription.Status
+	if older := value.OlderCharges; older != nil {
+		text += fmt.Sprintf("; %d older charges since %s are left out", older.Count, older.From)
+	}
+
+	return text
+}
+
+func priceSummary(tool string, value *tracker.PriceOutput) string {
+	text := tool + " completed"
+	if value.Note != nil {
+		text += ". " + *value.Note + " Tell the owner."
+	}
+
+	return text
 }
 
 func addSummary(value *tracker.AddOutput) string {

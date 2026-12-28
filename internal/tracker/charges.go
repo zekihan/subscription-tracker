@@ -53,6 +53,8 @@ type ChargeInput struct {
 type RecordInput struct {
 	ID      string        `json:"id"`
 	Charges []ChargeInput `json:"charges"`
+	// Wrong has an error for each entry that couldn't be read as a whole.
+	wrong []*Error
 }
 
 // RecordResult says what became of one entry.
@@ -87,7 +89,7 @@ func (svc *Service) RecordCharges(ctx context.Context, input *RecordInput) (Reco
 			return RecordOutput{}, invalid("charges", "must have 1 to 60 entries")
 		}
 
-		records, err := current.newRecords(sub, input.Charges)
+		records, err := current.newRecords(sub, input)
 		if err != nil {
 			return RecordOutput{}, err
 		}
@@ -244,15 +246,15 @@ func (current *state) recordResult(sub *subscription, outcome rules.Recorded) Re
 
 // newRecords checks every entry before the first one is recorded.
 func (current *state) newRecords(
-	sub *subscription, entries []ChargeInput,
+	sub *subscription, input *RecordInput,
 ) ([]*rules.Record, error) {
 	var found problems
 
-	records := make([]*rules.Record, 0, len(entries))
+	records := make([]*rules.Record, 0, len(input.Charges))
 
-	for index := range entries {
-		record, errs := current.newRecord(sub, &entries[index])
-		found.at("charges", index, errs...)
+	for index := range input.Charges {
+		record, errs := current.newRecord(sub, &input.Charges[index])
+		found.at("charges", index, input.problemsOf(index, errs)...)
 
 		records = append(records, record)
 	}

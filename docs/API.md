@@ -225,7 +225,7 @@ with the reason. Every tool that changes something also returns:
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `get_overview` | `tag?` | `today`, `month`, `so_far`, `to_come`, `to_come_unknown[]` (`Named`), `estimated_monthly`, `estimated_yearly`, `unknown[]`, `missing[]`, `not_converted[]`, `rates_from`, `to_check[]`, `upcoming[]` |
+| `get_overview` | `tag?` | `today`, `month`, `so_far`, `to_come`, `to_come_unknown[]` (`Named`), `estimated_monthly`, `estimated_yearly`, `unknown[]`, `missing[]`, `not_converted[]`, `rates_from`, `to_check[]`, `to_check_more[]`, `upcoming[]` |
 | `list_subscriptions` | `status?` (`current`, `ended`, `all`), `tag?`, `member?`, `paid_with?`, `query?` | `subscriptions[]`, `estimated_monthly`, `unknown[]`, `rates_from` |
 | `get_subscription` | `id` or `query`, `charges_from?`, `charges_to?` | `subscription` (`SubscriptionDetail`) and `older_charges`, or `candidates[]` when several match |
 | `monthly_costs` | `from?`, `to?`, `id?`, `tag?`, `member?`, `paid_with?` | `months[]`, `actual_total`, `scheduled_total`, `rates_from` |
@@ -235,17 +235,20 @@ with the reason. Every tool that changes something also returns:
 
 - `unknown[]` has `id`, `name` and `reason` (`no_amount`, `no_rate`), and `not_converted[]`
   is a `Money` with the `names` it belongs to. Both are left out of the totals.
+- `to_check[]` of `get_overview` has at most 40 lines: waiting charges, the oldest first,
+  then the others. `to_check_more[]` has `subscription_id` (`null` for a payment method),
+  `name` and `count` of the lines that are left out.
 - `to_come_unknown[]` names what is still due this month without a known amount.
 - A month has `month`, `actual` (`null` ahead), `scheduled` (`null` in the past),
   `missing[]`, `not_converted[]`, `unknown[]`, and up to 3 months `charges[]` with
   `subscription_id`, `name`, `date`, `kind`, `amount`, `cost` and `estimated`.
 - The charges of `get_subscription` go back to `charges_from`, 13 months without it, and
-  are the newest 60 at most. Charges that wait are always there and don't count towards
+  are the newest 60 at most, or more when the last day has more. Charges that wait are always there and don't count towards
   the 60. The prices and missing amounts are complete.
 - `older_charges` is `null` or `{from, to, count, removed}`: how many charges before those
   are left out, how many removed records, and the first and last day of them. Another call
   with `charges_to` set to its `to` goes further back; `charges_to` alone has no first day.
-- `upcoming[]` of `upcoming_charges` has at most 100 lines. `later` is `null` or
+- `upcoming[]` of `upcoming_charges` has 100 lines at most, except when more than that have to stay. `later` is `null` or
   `{from, count}`: the charges that are left out, the last of the monthly or more frequent
   ones, and the day of the first of them.
 - `monthly_costs` covers at most 20 years, and at most 10 years ahead.
@@ -260,12 +263,16 @@ The price fields are `kind`, `amount`, `currency`, `interval_unit`, `interval_co
 | --- | --- | --- |
 | `add_subscription` | `name`, `interval_unit`, `first_charge_on`, `kind?`, `amount` (optional when variable), `currency?`, `interval_count?`, `billing_day?`, `trial_started_on?`, `ends_on?`, details, `allow_similar?` | `result` (`added`, `already_there`, `similar`), `subscription`, `similar[]` |
 | `update_subscription` | `id`, `name?`, details, `add_tags?`, `remove_tags?`, `add_members?`, `remove_members?`, `add_statement_names?`, `remove_statement_names?` | `subscription` |
-| `change_price` | `id`, `from?` or `first_charge_on?`, price fields that change | `price`, `subscription` |
-| `update_price` | `price_id`, `first_charge_on?`, price fields that change | `price`, `subscription` |
+| `change_price` | `id`, `from?` or `first_charge_on?`, price fields that change | `price`, `note`, `subscription` |
+| `update_price` | `price_id`, `first_charge_on?`, price fields that change | `price`, `note`, `subscription` |
 | `remove_price` | `price_id` | `subscription` |
 | `end_subscription` | `id`, `ends_on?` | `ends_on`, `still_charged[]` (`Coming`), `subscription` |
 | `resume_subscription` | `id`, `first_charge_on?`, price fields | `subscription` |
 | `remove_subscription` | `id` | `removed` (`Named`) |
+
+`note` is `null` while the billing day stays. Otherwise it is a sentence for the owner about
+the last billing date before the new price, such as "5 January is no longer a billing
+date." or "5 January still counts as paid. Record 0 for it if it wasn't taken."
 
 ### Charges
 

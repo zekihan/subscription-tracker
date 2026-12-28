@@ -239,7 +239,9 @@ type Overview struct {
 	NotConverted     []Unconverted `json:"not_converted"`
 	RatesFrom        *date.Date    `json:"rates_from"`
 	ToCheck          []ToCheck     `json:"to_check"`
-	Upcoming         []Upcoming    `json:"upcoming"`
+	// ToCheckMore says how many lines are left out.
+	ToCheckMore []MoreToCheck `json:"to_check_more"`
+	Upcoming    []Upcoming    `json:"upcoming"`
 }
 
 // UnknownCost names a subscription that is left out of the estimate.
