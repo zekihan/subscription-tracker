@@ -72,22 +72,23 @@ export function MoveSheet({ from, to }: { from: PaymentMethod; to?: string }): R
   const others = snapshot.payment_methods.filter(method => method.id !== from.id);
   const [target, setTarget] = useState(to ?? others[0]?.id ?? "");
   const users = snapshot.payment_methods.find(method => method.id === from.id)?.subscriptions ?? [];
-  const chosen = others.find(method => method.id === target);
+  // The one that is shown, also when the chosen one was removed meanwhile.
+  const chosen = others.find(method => method.id === target) ?? others[0];
   const addNew = () => open(<MethodSheet onAdded={added => open(<MoveSheet from={from} to={added.id} />)} />);
   return (
     <Sheet title="Move subscriptions">
       <SaveForm
         form={form} label={others.length > 0 ? "Move" : "Add a new card"}
         submit={() => {
-          if (!target) addNew();
-          else void form.save("move_subscriptions", { from: from.id, to: target }, result => done(`Moved to ${chosen?.label ?? "the new card"}`, result));
+          if (!chosen) addNew();
+          else void form.save("move_subscriptions", { from: from.id, to: chosen.id }, result => done(`Moved to ${chosen.label}`, result));
         }}
         extra={others.length > 0 && <button type="button" className="btn plain" onClick={addNew}>Add a new card</button>}
       >
         <p>{from.label} pays for {users.length > 0 ? joined(users.map(({ name }) => name)) : "nothing"}.</p>
         {others.length > 0 && (
           <Field label="Move them to">
-            <select value={target} onChange={event => setTarget(event.target.value)}>
+            <select value={chosen.id} onChange={event => setTarget(event.target.value)}>
               {others.map(method => <option key={method.id} value={method.id}>{method.label}</option>)}
             </select>
           </Field>

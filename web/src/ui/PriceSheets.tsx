@@ -4,7 +4,7 @@ import { editable as editableAmount } from "../data/amounts.ts";
 import { longDate, nearDate } from "../data/dates.ts";
 import { edited, priceOn } from "../data/index.ts";
 import {
-  BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PRICE_PARTS, PriceAmount, readNewPrice, readPrice, useAmountReader,
+  BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PRICE_PARTS, PriceAmount, readNewPrice, readPrice, useAmountReader, useNewPrice,
 } from "./fields.tsx";
 import type { PriceDraft } from "./fields.tsx";
 import { Field, SaveForm, Sheet, useApp, useDone, useSave } from "./shared.tsx";
@@ -16,15 +16,8 @@ export function ChangePriceSheet({ sub, from, amount }: { sub: Subscription; fro
   const form = useSave();
   const done = useDone();
   const read = useAmountReader();
-  const same = amount?.currency === sub.price.currency;
-  // What wasn't edited follows the price in effect on the chosen day, which can be one that is planned.
-  const [edits, setEdits] = useState<Partial<PriceDraft> & { first: string }>({
-    first: from ?? sub.next_charge?.date ?? snapshot.today, billingDay: "", amount: amount && same ? editableAmount(amount) : "",
-  });
-  const base = priceOn(sub, edits.first);
-  const draft: PriceDraft = { ...draftOf(base), ...edits };
+  const { draft, base, patch } = useNewPrice(from ?? sub.next_charge?.date ?? snapshot.today, day => priceOn(sub, day), amount);
   const [moves, setMoves] = useState(false);
-  const patch = (change: Partial<PriceDraft>) => setEdits({ ...edits, ...change });
 
   function submit(): void {
     const { fields, error } = readNewPrice(draft, base, read);
@@ -50,7 +43,7 @@ export function ChangePriceSheet({ sub, from, amount }: { sub: Subscription; fro
           label={moves ? "First charge on the new day" : "From"}
           hint={moves ? undefined : "It is charged from the first billing date on or after this day."}
         >
-          <input type="date" value={draft.first} onChange={event => patch({ first: event.target.value })} />
+          <input type="date" value={draft.first} onChange={event => patch({ first: event.target.value, billingDay: "" })} />
         </Field>
         <label className="tick">
           <input type="checkbox" checked={moves} onChange={event => setMoves(event.target.checked)} />

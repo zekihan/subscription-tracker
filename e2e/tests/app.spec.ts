@@ -344,3 +344,57 @@ test("the price form follows the chosen day and says what became of the old one"
   await sheet.getByRole("button", { name: "Save" }).click();
   await expect(page.locator(".toast")).toContainText("Plan: price changed. 5 December is no longer a billing date.");
 });
+
+test("an amount keeps the currency and interval that it was typed with", async ({ page, signIn }) => {
+  await signIn();
+  const { subscription } = await change(page, "add_subscription", {
+    name: "Plan", amount: "500", interval_unit: "month", first_charge_on: "2026-01-05",
+  });
+  const id = subscription!.id;
+  await change(page, "change_price", { id, first_charge_on: "2027-02-05", currency: "USD", interval_unit: "year", amount: "100" });
+  await page.goto(`/subscriptions/${id}`);
+  await page.getByRole("button", { name: "Change price" }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("From", { exact: true }).fill("2027-02-05");
+  await expect(sheet.getByLabel("Currency")).toHaveValue("USD");
+  await sheet.getByLabel("From", { exact: true }).fill("2027-01-05");
+  await expect(sheet.getByLabel("Currency")).toHaveValue("TRY");
+  await sheet.getByLabel("Amount").fill("600");
+  await sheet.getByLabel("From", { exact: true }).fill("2027-02-05");
+  await expect(sheet.getByLabel("Currency")).toHaveValue("TRY");
+  await expect(sheet.getByRole("button", { name: "Monthly" })).toHaveAttribute("aria-pressed", "true");
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet).toHaveCount(0);
+  expect((await snapshot(page)).subscriptions[0].prices[0])
+    .toMatchObject({ first_charge_on: "2027-02-05", interval_unit: "month", amount: { minor: 60000, currency: "TRY" } });
+
+  // The same when it is resumed, where the day also decides on the price.
+  const { subscription: old } = await change(page, "add_subscription", {
+    name: "Old", amount: "50", interval_unit: "month", first_charge_on: "2026-01-05",
+  });
+  await change(page, "change_price", { id: old!.id, first_charge_on: "2026-06-05", currency: "USD", amount: "10" });
+  await change(page, "end_subscription", { id: old!.id, ends_on: "2026-04-05" });
+  await change(page, "resume_subscription", { id: old!.id, first_charge_on: "2026-05-05", currency: "EUR", amount: "7" });
+  await change(page, "end_subscription", { id: old!.id, ends_on: "2026-08-05" });
+  await page.goto(`/subscriptions/${old!.id}`);
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(sheet).toContainText("It starts again at €7,00.");
+  await sheet.getByText("Another price than before").click();
+  await sheet.getByLabel("Amount").fill("60");
+  await sheet.getByLabel("First charge").fill("2026-04-20");
+  await expect(sheet.getByLabel("Currency")).toHaveValue("EUR");
+  await sheet.getByLabel("First charge").fill("2026-10-05");
+  await sheet.getByRole("button", { name: "Resume" }).click();
+  await expect(sheet).toHaveCount(0);
+  const resumed = (await snapshot(page)).subscriptions.find(sub => sub.id === old!.id);
+  expect(resumed!.price).toMatchObject({ amount: { minor: 6000, currency: "EUR" }, first_charge_on: "2026-10-05" });
+
+  // A dollar amount doesn't become liras on a statement.
+  await change(page, "add_subscription", { name: "Cloud", amount: "96", currency: "USD", interval_unit: "month", first_charge_on: "2026-12-05" });
+  await page.goto("/");
+  await row(page, "Cloud").click();
+  await page.getByRole("button", { name: "Record charge" }).click();
+  await expect(sheet.getByLabel("Amount", { exact: true })).toHaveValue("96,00");
+  await sheet.getByRole("button", { name: "Card statement" }).click();
+  await expect(sheet.getByLabel("Amount", { exact: true })).toHaveValue("");
+});

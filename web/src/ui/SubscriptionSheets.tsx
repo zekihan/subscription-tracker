@@ -4,11 +4,11 @@ import { allMembers, allTags } from "../data/costs.ts";
 import { longDate, nearDate } from "../data/dates.ts";
 import { edited, getStore, priceBefore } from "../data/index.ts";
 import { formatMoney } from "../data/amounts.ts";
-import { BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PriceAmount, readNewPrice, readPrice, useAmountReader } from "./fields.tsx";
+import { BillingDayField, billingDayOf, IntervalField, KindField, PriceAmount, readNewPrice, readPrice, useAmountReader, useNewPrice } from "./fields.tsx";
 import type { PriceDraft } from "./fields.tsx";
 import { navigate } from "./route.ts";
 import { Field, SaveForm, Sheet, splitNames, useApp, useDone, useSave } from "./shared.tsx";
-import { joined } from "./text.ts";
+import { joined, priceText } from "./text.ts";
 import type { Subscription } from "../types.ts";
 
 interface Details {
@@ -245,10 +245,7 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
   const ended = sub.ends_on ?? sub.end_dates.filter(end => end <= snapshot.today).at(-1) ?? snapshot.today;
   const ahead = ended >= snapshot.today;
   const [never, setNever] = useState(false);
-  const [edits, setEdits] = useState<Partial<PriceDraft> & { first: string }>({ first: snapshot.today, billingDay: "" });
-  const base = priceBefore(sub, edits.first);
-  const draft: PriceDraft = { ...draftOf(base), ...edits };
-  const patch = (change: Partial<PriceDraft>) => setEdits({ ...edits, ...change });
+  const { draft, base, patch, touched } = useNewPrice(snapshot.today, day => priceBefore(sub, day));
   const simple = ahead || never;
 
   function submit(): void {
@@ -285,6 +282,7 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
               <input type="date" value={draft.first} onChange={event => patch({ first: event.target.value, billingDay: "" })} />
             </Field>
             <BillingDayField draft={draft} onChange={patch} />
+            {!touched && <p className="hint">It starts again at {priceText(base)}.</p>}
             <details>
               <summary>Another price than before</summary>
               <div>

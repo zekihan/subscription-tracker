@@ -1,9 +1,10 @@
+import { useState } from "react";
 import type React from "react";
-import { parseAmount } from "../data/amounts.ts";
+import { editable, parseAmount } from "../data/amounts.ts";
 import { isLastOfMonth } from "../data/dates.ts";
 import { edited } from "../data/index.ts";
 import { Choice, Field, useApp } from "./shared.tsx";
-import type { IntervalUnit, Price, PriceKind } from "../types.ts";
+import type { IntervalUnit, Money, Price, PriceKind } from "../types.ts";
 
 export function CurrencySelect({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean } & React.AriaAttributes): React.JSX.Element {
   const { snapshot } = useApp();
@@ -155,9 +156,37 @@ export function readPrice(
   return { fields, error: "" };
 }
 
+/**
+ * A price that follows another one. What the owner hasn't touched is that of
+ * the price on the chosen day. From the first edit on, everything stays as it
+ * was shown then, so that an amount never changes its currency or interval.
+ */
+export function useNewPrice(first: string, on: (day: string) => Price, amount?: Money): {
+  draft: PriceDraft;
+  base: Price;
+  touched: boolean;
+  patch: (change: Partial<PriceDraft>) => void;
+} {
+  const [state, setState] = useState(() => {
+    const shown = { ...draftOf(on(first)), first, billingDay: "" };
+    const fits = amount?.currency === shown.currency;
+    return { draft: fits ? { ...shown, amount: editable(amount) } : shown, touched: fits };
+  });
+  return {
+    ...state,
+    base: on(state.draft.first),
+    patch: change => setState(({ draft, touched }) => {
+      const next = { ...draft, ...change };
+      const edits = touched || Object.keys(change).some(key => key !== "first" && key !== "billingDay");
+      return edits ? { draft: next, touched: true }
+        : { draft: { ...draftOf(on(next.first)), first: next.first, billingDay: next.billingDay }, touched: false };
+    }),
+  };
+}
+
 /** The parts of a price that only make sense together. */
 export const PRICE_PARTS = {
-  kind: ["amount"], currency: ["amount"], amount: ["currency"],
+  kind: ["amount"], currency: ["amount"], amount: ["kind", "currency", "interval_unit", "interval_count"],
   interval_unit: ["interval_count"], interval_count: ["interval_unit"], first_charge_on: ["billing_day"],
 };
 

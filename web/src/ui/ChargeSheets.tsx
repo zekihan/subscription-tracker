@@ -30,7 +30,11 @@ function ChargeFields({ draft, onChange, isNew }: { draft: Draft; onChange: (pat
   return (
     <>
       <Choice label="Source" value={draft.source} options={SOURCES}
-        onChange={source => onChange({ source, ...(source === "statement" ? { currency: HOME } : {}) })} />
+        onChange={source => {
+          // A statement line is in lira, so an amount in another currency isn't its amount.
+          const foreign = source === "statement" && draft.currency !== HOME;
+          onChange({ source, ...(foreign ? { currency: HOME, amount: "" } : {}) });
+        }} />
       <Choice label="Kind" value={draft.kind} options={KINDS} onChange={kind => onChange({ kind })} />
       <Field label="Date">
         <input type="date" value={draft.date} max={snapshot.today} onChange={event => onChange({ date: event.target.value })} />
