@@ -4,7 +4,7 @@ export function emptySnapshot(generatedAt = "2026-12-28T09:00:00Z"): Snapshot {
   return {
     today: "2026-12-28", time_zone: "Europe/Istanbul", generated_at: generatedAt, rates_from: null,
     currencies: { TRY: 2, USD: 2, JPY: 0, KWD: 3 }, subscriptions: [], payment_methods: [], to_check: [], upcoming: [],
-    history: { next_cursor: null, changes: [] },
+    history: { next_cursor: null, changes: [] }, revs: {},
   };
 }
 

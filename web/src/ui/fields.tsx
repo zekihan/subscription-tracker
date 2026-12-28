@@ -2,9 +2,9 @@ import { useState } from "react";
 import type React from "react";
 import { editable, parseAmount } from "../data/amounts.ts";
 import { isLastOfMonth } from "../data/dates.ts";
-import { edited } from "../data/index.ts";
+import { differing, edited } from "../data/index.ts";
 import { Choice, Field, useApp } from "./shared.tsx";
-import type { IntervalUnit, Money, Price, PriceKind } from "../types.ts";
+import type { IntervalUnit, Money, Price, PriceKind, Snapshot } from "../types.ts";
 
 export function CurrencySelect({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean } & React.AriaAttributes): React.JSX.Element {
   const { snapshot } = useApp();
@@ -160,27 +160,34 @@ export function readPrice(
  * A price that follows another one. What the owner hasn't touched is that of
  * the price on the chosen day. From the first edit on, everything stays as it
  * was shown then, so that an amount never changes its currency or interval.
+ * Only when the form gets another basis, because of a change elsewhere, the
+ * rest follows that. `first` is the day to start with, and `amount` the one to
+ * suggest if the price has its currency.
  */
-export function useNewPrice(first: string, on: (day: string) => Price, amount?: Money): {
+export function useNewPrice(basis: Snapshot, first: string, on: (day: string) => Price, amount?: Money): {
   draft: PriceDraft;
   base: Price;
   touched: boolean;
   patch: (change: Partial<PriceDraft>) => void;
 } {
-  const [state, setState] = useState(() => {
-    const shown = { ...draftOf(on(first)), first, billingDay: "" };
-    const fits = amount?.currency === shown.currency;
-    return { draft: fits ? { ...shown, amount: editable(amount) } : shown, touched: fits };
-  });
+  const show = (day: string, typed: Partial<PriceDraft> = {}) => {
+    const price = draftOf(on(day));
+    const fits = amount?.currency === price.currency;
+    return { shown: fits ? { ...price, amount: editable(amount) } : price, touched: fits || Object.keys(typed).length > 0, typed };
+  };
+  const [state, setState] = useState(() => ({ basis, first: undefined as string | undefined, billingDay: "", ...show(first) }));
+  const now = state.basis === basis ? state
+    : { ...state, basis, ...show(state.first ?? first, differing(state.typed, state.shown)) };
+  const draft = { ...now.shown, ...now.typed, first: now.first ?? first, billingDay: now.billingDay };
   return {
-    ...state,
-    base: on(state.draft.first),
-    patch: change => setState(({ draft, touched }) => {
-      const next = { ...draft, ...change };
-      const edits = touched || Object.keys(change).some(key => key !== "first" && key !== "billingDay");
-      return edits ? { draft: next, touched: true }
-        : { draft: { ...draftOf(on(next.first)), first: next.first, billingDay: next.billingDay }, touched: false };
-    }),
+    draft,
+    base: on(draft.first),
+    touched: now.touched,
+    patch: ({ first: day = draft.first, billingDay = draft.billingDay, ...change }) => {
+      const typed = { ...now.typed, ...change };
+      const touched = now.touched || Object.keys(change).length > 0;
+      setState({ ...now, ...(touched ? { typed, touched } : show(day)), first: day === first ? undefined : day, billingDay });
+    },
   };
 }
 

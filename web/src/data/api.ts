@@ -55,9 +55,10 @@ export interface Op {
   body: string;
 }
 
-export function newOp(type: string, input: object): Op {
+/** `seen` has the revs that the change is based on. It is refused when one is no longer the same. */
+export function newOp(type: string, input: object, seen: Record<string, string> = {}): Op {
   const id = ulid();
-  return { op_id: id, body: JSON.stringify({ op_id: id, type, input }) };
+  return { op_id: id, body: JSON.stringify({ op_id: id, type, input, seen }) };
 }
 
 export async function postOp(op: Op): Promise<OpResponse> {

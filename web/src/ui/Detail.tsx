@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type React from "react";
 import { formatMoney, lira } from "../data/amounts.ts";
+import { chargesOf } from "../data/index.ts";
 import { fullDate, longDate, nearDate } from "../data/dates.ts";
 import { ChargeRecordSheet, ChargeSheet } from "./ChargeSheets.tsx";
 import { perText } from "./Home.tsx";
@@ -59,7 +60,7 @@ export function Detail({ sub }: { sub: Subscription }): React.JSX.Element {
               <li key={record.id} className="row">
                 <span className="n">{longDate(record.date, today)}<small>{record.source === "statement" ? "card statement" : "receipt"}{record.note && `, ${record.note}`}</small></span>
                 <span className="a">{formatMoney(record.amount)}</span>
-                <Quick type="decide_charge" input={{ charge_id: record.id, answer: "add" }} label="Count it" done={`${sub.name}: counts again`} />
+                <Quick type="decide_charge" input={{ charge_id: record.id, answer: "add" }} seen={[chargesOf(sub.id)]} label="Count it" done={`${sub.name}: counts again`} />
               </li>
             ))}
           </ul>

@@ -5,6 +5,7 @@ import { axisTicks, estimate, firstMonth, isDue, matching, monthTotals } from ".
 import { addMonths, dayNumber, distance, isLastOfMonth, longDate, nearDate, shortDate, timeText } from "../src/data/dates.ts";
 import { edited } from "../src/data/edited.ts";
 import { priceBefore, priceOn } from "../src/data/prices.ts";
+import { differing, isGone, seenIn, subIn } from "../src/data/seen.ts";
 import { charge, coming, emptySnapshot, lira, subscription } from "./fixtures.ts";
 
 test("amounts are written as in Turkey", () => {
@@ -127,4 +128,18 @@ test("a price form starts from the price in effect on the chosen day", () => {
   assert.deepEqual(["2026-01-01", "2026-02-10", "2026-12-28", "2027-01-05"].map(day => priceOn(sub, day).id), ["trial", "trial", "now", "yearly"]);
   assert.equal(priceBefore(sub, "2026-02-10").id, "now");
   assert.equal(priceBefore(sub, "2026-12-28").id, "now");
+});
+
+test("a change names what it is based on", () => {
+  const sub = subscription("App", { removed: [{
+    id: "old", source: "receipt", kind: "regular", date: "2026-12-05", amount: lira(100), original: null, billing_date: null,
+    decision: null, keep_price: false, recorded_at: "", removed_at: "", note: "",
+  }] });
+  const snapshot = { ...emptySnapshot(), subscriptions: [sub], revs: { App: "a1", old: "b2" } };
+  assert.deepEqual(seenIn(snapshot, ["App", "gone"]), { App: "a1", gone: "" });
+  // A copy that an older version of the app stored has none.
+  assert.deepEqual(seenIn({ ...snapshot, revs: undefined } as never, ["App"]), { App: "" });
+  assert.deepEqual(["App", "old", "gone"].map(id => isGone(snapshot, id)), [false, true, true]);
+  assert.equal(subIn(snapshot, subscription("App")), sub);
+  assert.deepEqual(differing({ name: "new", notes: "same" }, { name: "old", notes: "same", tags: "" }), { name: "new" });
 });

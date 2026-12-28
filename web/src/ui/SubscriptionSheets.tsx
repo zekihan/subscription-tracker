@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import type React from "react";
 import { allMembers, allTags } from "../data/costs.ts";
 import { longDate, nearDate } from "../data/dates.ts";
-import { edited, getStore, priceBefore } from "../data/index.ts";
+import { edited, getStore, priceBefore, pricesOf, subIn } from "../data/index.ts";
 import { formatMoney } from "../data/amounts.ts";
 import { BillingDayField, billingDayOf, IntervalField, KindField, PriceAmount, readNewPrice, readPrice, useAmountReader, useNewPrice } from "./fields.tsx";
 import type { PriceDraft } from "./fields.tsx";
 import { navigate } from "./route.ts";
-import { Field, SaveForm, Sheet, splitNames, useApp, useDone, useSave } from "./shared.tsx";
+import { Field, SaveForm, Sheet, splitNames, useApp, useDone, useDraft, useSave } from "./shared.tsx";
 import { joined, priceText } from "./text.ts";
 import type { Subscription } from "../types.ts";
 
@@ -118,7 +118,7 @@ export function AddSheet(): React.JSX.Element {
     void form.save("add_subscription", {
       name, ...price.fields, first_charge_on: draft.first, ...billingDayOf(draft), ...more.fields,
       ...(trial ? { trial_started_on: trial } : {}), ...(ends ? { ends_on: ends } : {}), ...(second ? { allow_similar: true } : {}),
-    }, result => {
+    }, [], result => {
       if (result.result === "similar") {
         setSimilar(result.similar ?? []);
         form.setError("There is a similar one. Open it, or say that this is a second one.");
@@ -173,15 +173,16 @@ export function AddSheet(): React.JSX.Element {
   );
 }
 
-export function EditSheet({ sub }: { sub: Subscription }): React.JSX.Element {
+export function EditSheet({ sub: given }: { sub: Subscription }): React.JSX.Element {
   const form = useSave();
   const done = useDone();
-  const [name, setName] = useState(sub.name);
-  const [stored] = useState<Details>({
-    tags: sub.tags.join(", "), members: sub.members.join(", "), seats: String(sub.seats ?? ""), paidWith: sub.paid_with?.id ?? "",
+  const sub = subIn(form.basis, given);
+  const stored: Details & { name: string } = {
+    name: sub.name, tags: sub.tags.join(", "), members: sub.members.join(", "), seats: String(sub.seats ?? ""), paidWith: sub.paid_with?.id ?? "",
     account: sub.account, notice: String(sub.notice_days ?? ""), statementNames: sub.statement_names.join("\n"), notes: sub.notes,
-  });
-  const [details, setDetails] = useState(stored);
+  };
+  const [details, patch] = useDraft(stored);
+  const { name } = details;
 
   function submit(): void {
     const { fields, error } = readDetails(details);
@@ -189,29 +190,30 @@ export function EditSheet({ sub }: { sub: Subscription }): React.JSX.Element {
       form.setError(error || "Enter a name.");
       return;
     }
-    void form.save("update_subscription", { id: sub.id, ...edited({ name, ...fields }, { name: sub.name, ...readDetails(stored).fields }) }, result => done(`${name.trim()} saved`, result));
+    void form.save("update_subscription", { id: sub.id, ...edited({ name, ...fields }, { name: sub.name, ...readDetails(stored).fields }) }, [sub.id], result => done(`${name.trim()} saved`, result));
   }
 
   return (
     <Sheet title={`Edit ${sub.name}`}>
       <SaveForm form={form} submit={submit}>
-        <Field label="Name"><input value={name} maxLength={100} onChange={event => setName(event.target.value)} /></Field>
-        <DetailFields details={details} onChange={change => setDetails({ ...details, ...change })} />
+        <Field label="Name"><input value={name} maxLength={100} onChange={event => patch({ name: event.target.value })} /></Field>
+        <DetailFields details={details} onChange={patch} />
       </SaveForm>
     </Sheet>
   );
 }
 
-export function EndSheet({ sub }: { sub: Subscription }): React.JSX.Element {
+export function EndSheet({ sub: given }: { sub: Subscription }): React.JSX.Element {
   const { snapshot } = useApp();
   const form = useSave();
   const done = useDone();
-  const [stored] = useState(sub.status === "ending" || sub.status === "ended" ? sub.ends_on ?? "" : "");
-  const [on, setOn] = useState(stored);
+  const sub = subIn(form.basis, given);
+  const stored = sub.status === "ending" || sub.status === "ended" ? sub.ends_on ?? "" : "";
+  const [{ on }, patch] = useDraft({ on: stored });
   const correcting = sub.ends_on !== null;
 
   function submit(): void {
-    void form.save("end_subscription", { id: sub.id, ...(on && on !== stored ? { ends_on: on } : {}) }, result => {
+    void form.save("end_subscription", { id: sub.id, ...(on && on !== stored ? { ends_on: on } : {}) }, [sub.id, pricesOf(sub.id)], result => {
       const still = result.still_charged ?? [];
       const dates = joined(still.map(line => `${line.cost ? formatMoney(line.cost) : "a charge"} on ${nearDate(line.date, snapshot.today)}`));
       const verb = (result.ends_on ?? "") > snapshot.today ? "ends" : "ended";
@@ -228,7 +230,7 @@ export function EndSheet({ sub }: { sub: Subscription }): React.JSX.Element {
             : `Without a date it ends on the first billing date that can still be avoided${sub.notice_days ? `, after ${sub.notice_days} days' notice` : ""}.`}
         </p>
         <Field label="Ends on" hint="The first day without the subscription. Past dates count too.">
-          <input type="date" value={on} onChange={event => setOn(event.target.value)} />
+          <input type="date" value={on} onChange={event => patch({ on: event.target.value })} />
         </Field>
         <p className="hint">This only records it. Cancel the plan with the provider yourself.</p>
       </SaveForm>
@@ -236,21 +238,23 @@ export function EndSheet({ sub }: { sub: Subscription }): React.JSX.Element {
   );
 }
 
-export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
+export function ResumeSheet({ sub: given }: { sub: Subscription }): React.JSX.Element {
   const { snapshot } = useApp();
   const form = useSave();
+  const sub = subIn(form.basis, given);
+  const seen = [sub.id, pricesOf(sub.id)];
   const done = useDone();
   const read = useAmountReader();
   // A paused plan has no end date ahead, only the one that began the pause.
   const ended = sub.ends_on ?? sub.end_dates.filter(end => end <= snapshot.today).at(-1) ?? snapshot.today;
   const ahead = ended >= snapshot.today;
   const [never, setNever] = useState(false);
-  const { draft, base, patch, touched } = useNewPrice(snapshot.today, day => priceBefore(sub, day));
+  const { draft, base, patch, touched } = useNewPrice(form.basis, snapshot.today, day => priceBefore(sub, day));
   const simple = ahead || never;
 
   function submit(): void {
     if (simple) {
-      void form.save("resume_subscription", { id: sub.id, ...(ahead ? {} : { first_charge_on: ended }) },
+      void form.save("resume_subscription", { id: sub.id, first_charge_on: ended }, seen,
         result => done(`${sub.name} goes on`, result));
       return;
     }
@@ -259,7 +263,7 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
       form.setError(error || "Enter the date.");
       return;
     }
-    void form.save("resume_subscription", { id: sub.id, first_charge_on: draft.first, ...fields, ...billingDayOf(draft) },
+    void form.save("resume_subscription", { id: sub.id, first_charge_on: draft.first, ...fields, ...billingDayOf(draft) }, seen,
       result => done(`${sub.name} resumed`, result));
   }
 
@@ -303,7 +307,7 @@ export function RemoveSheet({ sub }: { sub: Subscription }): React.JSX.Element {
   const done = useDone();
   return (
     <Sheet title={`Remove ${sub.name}?`}>
-      <SaveForm form={form} label="Remove" submit={() => void form.save("remove_subscription", { id: sub.id }, result => {
+      <SaveForm form={form} label="Remove" submit={() => void form.save("remove_subscription", { id: sub.id }, [sub.id], result => {
         done(`${sub.name} removed`, result);
         navigate({ page: "home" }, true);
       })}>

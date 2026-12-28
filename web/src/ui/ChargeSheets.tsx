@@ -2,9 +2,9 @@ import { useState } from "react";
 import type React from "react";
 import { editable as editableAmount, formatMoney, HOME } from "../data/amounts.ts";
 import { longDate } from "../data/dates.ts";
-import { edited } from "../data/index.ts";
+import { chargesOf, edited, pricesOf, recordIn, subIn } from "../data/index.ts";
 import { AmountField, useAmountReader } from "./fields.tsx";
-import { Choice, Field, SaveForm, Sheet, useApp, useDone, useSave } from "./shared.tsx";
+import { Choice, Field, SaveForm, Sheet, useApp, useDone, useDraft, useSave } from "./shared.tsx";
 import { Quick } from "./Quick.tsx";
 import type { Answer, Charge, ChargeKind, ChargeRecord, OpResult, Source, Subscription } from "../types.ts";
 
@@ -98,14 +98,15 @@ function recordedText(sub: Subscription, result: OpResult): string {
   return `${sub.name}: recorded`;
 }
 
-export function ChargeRecordSheet({ sub, date, kind = "regular" }: { sub: Subscription; date?: string; kind?: ChargeKind }): React.JSX.Element {
+export function ChargeRecordSheet({ sub: given, date, kind = "regular" }: { sub: Subscription; date?: string; kind?: ChargeKind }): React.JSX.Element {
   const { snapshot } = useApp();
   const form = useSave();
   const done = useDone();
   const read = useDraftReader();
+  const sub = subIn(form.basis, given);
   const latest = [...sub.missing.map(missing => missing.billing_date), ...sub.charges.flatMap(charge => charge.billing_date ?? [])]
     .filter(on => on <= snapshot.today).sort().at(-1);
-  const [draft, setDraft] = useState<Draft>({
+  const [draft, patch] = useDraft<Draft>({
     source: "receipt", kind, date: date ?? latest ?? snapshot.today, currency: sub.price.currency, originalAmount: "", billingDate: "", note: "",
     amount: sub.price.kind === "fixed" ? editableAmount(sub.price.amount) : "", copies: "1",
     originalCurrency: sub.price.currency === HOME ? "USD" : sub.price.currency,
@@ -119,7 +120,7 @@ export function ChargeRecordSheet({ sub, date, kind = "regular" }: { sub: Subscr
       return;
     }
     if (copies > 1) fields.copies = copies;
-    void form.save("record_charges", { id: sub.id, charges: [fields] }, result => {
+    void form.save("record_charges", { id: sub.id, charges: [fields] }, [sub.id, pricesOf(sub.id), chargesOf(sub.id)], result => {
       const [outcome] = result.results ?? [];
       if (outcome?.result === "removed before") {
         form.setError("This charge was removed before. Open the removed charges of the subscription to count it again.");
@@ -132,7 +133,7 @@ export function ChargeRecordSheet({ sub, date, kind = "regular" }: { sub: Subscr
   return (
     <Sheet title={`${sub.name}: record charge`}>
       <SaveForm form={form} submit={submit} label="Record">
-        <ChargeFields draft={draft} onChange={change => setDraft({ ...draft, ...change })} isNew />
+        <ChargeFields draft={draft} onChange={patch} isNew />
         {sub.price.kind === "fixed" && <p className="hint">The fixed price counts by itself. Record a charge when it was different, or an extra or a refund.</p>}
       </SaveForm>
     </Sheet>
@@ -146,6 +147,7 @@ function sourceText(record: ChargeRecord): string {
 /** Shows what a charge is made of, to correct or remove each part. */
 export function ChargeSheet({ sub, charge }: { sub: Subscription; charge: Charge }): React.JSX.Element {
   const { snapshot, open, editable } = useApp();
+  const [basis] = useState(snapshot);
   const records = [charge.receipt, charge.statement].filter(record => record !== null);
   return (
     <Sheet title={`${sub.name}: ${longDate(charge.date, snapshot.today)}`}>
@@ -172,7 +174,8 @@ export function ChargeSheet({ sub, charge }: { sub: Subscription; charge: Charge
           {charge.repeats.map(record => (
             <li key={record.id} className="row">
               <span className="n">{longDate(record.date, snapshot.today)}<small>another mail about it</small></span>
-              <Quick type="decide_charge" input={{ charge_id: record.id, answer: "add" }} label="Another charge" done={`${sub.name}: counted`} closes />
+              <Quick type="decide_charge" input={{ charge_id: record.id, answer: "add" }} seen={[chargesOf(sub.id)]} basis={basis}
+                label="Another charge" done={`${sub.name}: counted`} closes />
             </li>
           ))}
         </ul>
@@ -182,6 +185,7 @@ export function ChargeSheet({ sub, charge }: { sub: Subscription; charge: Charge
         <div className="acts">
           <Quick
             className="btn danger" type="remove_charges" input={{ charge_ids: records.map(record => record.id) }} closes
+            seen={records.map(record => record.id)} basis={basis}
             label={records.length > 1 ? "Remove both" : "Remove"} done={`${sub.name}: charge removed`}
           />
         </div>
@@ -195,18 +199,20 @@ const CHARGE_PARTS = {
   original_amount: ["original_currency"], original_currency: ["original_amount"],
 };
 
-export function EditChargeSheet({ sub, record }: { sub: Subscription; record: ChargeRecord }): React.JSX.Element {
+export function EditChargeSheet({ sub: given, record: opened }: { sub: Subscription; record: ChargeRecord }): React.JSX.Element {
   const form = useSave();
   const done = useDone();
   const read = useDraftReader();
   const { editable } = useApp();
-  const [stored] = useState<Draft>({
+  const sub = subIn(form.basis, given);
+  const record = recordIn(sub, opened);
+  const stored: Draft & { keepPrice: boolean } = {
     source: record.source, kind: record.kind, date: record.date, amount: editableAmount(record.amount), currency: record.amount.currency,
     originalAmount: editableAmount(record.original), originalCurrency: record.original?.currency ?? "USD",
     billingDate: record.billing_date ?? "", note: record.note, copies: "1",
-  });
-  const [draft, setDraft] = useState(stored);
-  const [keepPrice, setKeepPrice] = useState(record.keep_price);
+    keepPrice: record.keep_price,
+  };
+  const [draft, patch] = useDraft(stored);
 
   function submit(): void {
     const { fields, error } = read(draft);
@@ -216,7 +222,7 @@ export function EditChargeSheet({ sub, record }: { sub: Subscription; record: Ch
     }
     const none = { original_amount: null, original_currency: null, billing_date: null };
     const before = { ...none, keep_price: record.keep_price, ...read(stored).fields };
-    void form.save("update_charge", { charge_id: record.id, ...edited({ ...none, keep_price: keepPrice, ...fields }, before, CHARGE_PARTS) },
+    void form.save("update_charge", { charge_id: record.id, ...edited({ ...none, keep_price: draft.keepPrice, ...fields }, before, CHARGE_PARTS) }, [record.id],
       result => done(`${sub.name}: charge corrected`, result));
   }
 
@@ -224,14 +230,14 @@ export function EditChargeSheet({ sub, record }: { sub: Subscription; record: Ch
     <Sheet title={`${sub.name}: correct charge`}>
       <SaveForm form={form} submit={submit} label="Correct" extra={(
         <button type="button" className="btn danger" disabled={!editable || form.saving !== "idle"}
-          onClick={() => void form.save("remove_charges", { charge_ids: [record.id] }, result => done(`${sub.name}: charge removed`, result))}>
+          onClick={() => void form.save("remove_charges", { charge_ids: [record.id] }, [record.id], result => done(`${sub.name}: charge removed`, result))}>
           Remove
         </button>
       )}>
-        <ChargeFields draft={draft} onChange={change => setDraft({ ...draft, ...change })} isNew={false} />
+        <ChargeFields draft={draft} onChange={patch} isNew={false} />
         {draft.kind === "regular" && sub.price.kind === "fixed" && (
           <label className="tick">
-            <input type="checkbox" checked={keepPrice} onChange={event => setKeepPrice(event.target.checked)} />
+            <input type="checkbox" checked={draft.keepPrice} onChange={event => patch({ keepPrice: event.target.checked })} />
             The price stays, although this charge differs
           </label>
         )}
@@ -241,12 +247,15 @@ export function EditChargeSheet({ sub, record }: { sub: Subscription; record: Ch
 }
 
 /** Asks which of several charges an answer is about. */
-export function OtherSheet({ chargeId, answer, title, others }: {
+export function OtherSheet({ sub, chargeId, answer, title, others }: {
+  sub: Subscription;
   chargeId: string;
   answer: Answer;
   title: string;
   others: { id: string; text: string }[];
 }): React.JSX.Element {
+  const { snapshot } = useApp();
+  const [basis] = useState(snapshot);
   return (
     <Sheet title={title}>
       <div className="sheet-body">
@@ -255,7 +264,8 @@ export function OtherSheet({ chargeId, answer, title, others }: {
           {others.map(other => (
             <li key={other.id} className="row">
               <span className="n">{other.text}</span>
-              <Quick type="decide_charge" input={{ charge_id: chargeId, answer, other_id: other.id }} label="This one" done="Answered" closes />
+              <Quick type="decide_charge" input={{ charge_id: chargeId, answer, other_id: other.id }} seen={[chargesOf(sub.id)]} basis={basis}
+                label="This one" done="Answered" closes />
             </li>
           ))}
         </ul>

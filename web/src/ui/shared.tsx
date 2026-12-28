@@ -1,7 +1,7 @@
 import { cloneElement, createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import type React from "react";
 import type { ReactElement, ReactNode } from "react";
-import { getStore, newOp } from "../data/index.ts";
+import { differing, getStore, isGone, newOp, seenIn } from "../data/index.ts";
 import type { Op, StoreState } from "../data/index.ts";
 import type { OpResponse, OpResult, Snapshot } from "../types.ts";
 
@@ -65,45 +65,69 @@ export type Saving = "idle" | "saving" | "unknown";
  * Saves changes from a sheet. When the connection drops, the outcome is
  * unknown: the same request is sent again until there is an answer, so that
  * nothing is applied twice.
+ *
+ * `basis` is what the form is based on: everything as it was when the sheet
+ * opened. `save` names the revs that the form depends on, first that of the
+ * record it edits. When one of them has changed, nothing is saved, and `basis`
+ * becomes what is there now. A form that takes everything but the owner's own
+ * input from it needs nothing else.
  */
 export function useSave(): {
+  basis: Snapshot;
   saving: Saving;
   error: string;
   setError: (message: string) => void;
-  save: (type: string, input: object, done?: (result: OpResult) => void) => Promise<void>;
+  save: (type: string, input: object, seen: string[], done?: (result: OpResult) => void) => Promise<void>;
   retry: () => Promise<void>;
 } {
   const store = getStore();
+  const { snapshot } = useApp();
+  const [basis, setBasis] = useState(snapshot);
   const [saving, setSaving] = useState<Saving>("idle");
   const [error, setError] = useState("");
-  const pending = useRef<{ op: Op; done?: (result: OpResult) => void } | null>(null);
+  const pending = useRef<{ op: Op; seen: string[]; done?: (result: OpResult) => void } | null>(null);
 
   async function send(): Promise<void> {
     if (!pending.current) return;
     setSaving("saving");
     setError("");
     try {
-      const { op, done } = pending.current;
+      const { op, seen, done } = pending.current;
       const response = await store.change(op);
       pending.current = null;
       setSaving("idle");
-      if (response.ok && response.result) done?.(response.result);
-      else setError(response.error?.message ? sentence(response.error.message) : "It could not be saved.");
+      if (response.ok && response.result) {
+        done?.(response.result);
+      } else if (response.error?.code !== "changed") {
+        setError(sentence(response.error?.message ?? "It could not be saved"));
+      } else if (isGone(response.snapshot, seen[0])) {
+        setError("This was removed elsewhere meanwhile.");
+      } else {
+        setBasis(response.snapshot);
+        setError("This was changed elsewhere meanwhile, so nothing is saved yet. What you haven't edited shows the current values. Look at it and save again.");
+      }
     } catch {
       setSaving("unknown");
     }
   }
 
   return {
+    basis,
     saving,
     error,
     setError,
-    save: (type, input, done) => {
-      pending.current = { op: newOp(type, input), done };
+    save: (type, input, seen, done) => {
+      pending.current = { op: newOp(type, input, seenIn(basis, seen)), seen, done };
       return send();
     },
     retry: send,
   };
+}
+
+/** What a form shows: what is stored, except where the owner typed something else. */
+export function useDraft<T extends object>(stored: T): [draft: T, patch: (change: Partial<T>) => void] {
+  const [typed, setTyped] = useState<Partial<T>>({});
+  return [{ ...stored, ...typed }, change => setTyped(before => differing({ ...before, ...change }, stored))];
 }
 
 const FIELD_NAMES: Record<string, string> = {
@@ -167,7 +191,8 @@ export function SaveForm({ form, submit, label = "Save", children, extra }: {
 /** Says what happened to a change, with an Undo. */
 export function report({ ok, result, error }: Pick<OpResponse, "ok" | "result" | "error">, done: string): void {
   const store = getStore();
-  if (!ok || !result) store.pushToast(sentence(error?.message ?? "It could not be saved"));
+  if (error?.code === "changed") store.pushToast("This was changed elsewhere meanwhile, so nothing was saved. Look at it again.");
+  else if (!ok || !result) store.pushToast(sentence(error?.message ?? "It could not be saved"));
   else if (result.changed) store.pushToast(result.note ? `${done}. ${result.note}` : done, result.change_id ?? undefined);
   else store.pushToast("It was like that already.");
 }

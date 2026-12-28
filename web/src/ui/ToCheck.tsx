@@ -1,6 +1,7 @@
 import type React from "react";
 import { formatMoney } from "../data/amounts.ts";
 import { MONTHS, longDate } from "../data/dates.ts";
+import { chargesOf, pricesOf } from "../data/index.ts";
 import { ChangePriceSheet } from "./PriceSheets.tsx";
 import { ChargeRecordSheet, OtherSheet } from "./ChargeSheets.tsx";
 import { MoveSheet } from "./MethodSheets.tsx";
@@ -80,8 +81,9 @@ function CheckRow({ line, sub }: { line: ToCheck; sub?: Subscription }): React.J
         </span>
         <span className="acts">
           <button type="button" className="btn plain small" disabled={!editable}
-            onClick={() => open(<ChangePriceSheet sub={sub} from={charge.billing_date ?? charge.date} amount={charge.amount} />)}>Change price</button>
-          <Quick type="update_charge" input={{ charge_id: chargeId(charge), keep_price: true }} label="Keep price" done={`${sub.name}: price kept`} />
+            onClick={() => open(<ChangePriceSheet sub={sub} charged={charge} />)}>Change price</button>
+          <Quick type="update_charge" input={{ charge_id: chargeId(charge), keep_price: true }} seen={[chargeId(charge), pricesOf(sub.id)]}
+            label="Keep price" done={`${sub.name}: price kept`} />
         </span>
       </div>
     );
@@ -95,6 +97,7 @@ export function NoBill({ sub, date }: { sub: Subscription; date: string }): Reac
     <Quick
       type="record_charges" label="No bill" done={`${sub.name}: no bill`}
       input={{ id: sub.id, charges: [{ date, billing_date: date, amount: "0", currency: sub.price.currency }] }}
+      seen={[pricesOf(sub.id), chargesOf(sub.id)]}
       next={({ results }) => results?.[0]?.result === "removed before"
         ? { type: "decide_charge", input: { charge_id: results[0].charge_ids[0], answer: "add" } } : undefined}
     />
@@ -120,11 +123,11 @@ export function WaitingRow({ sub, charge, name }: { sub: Subscription; charge: C
           if (needsOther && others.length > 1) {
             return (
               <button key={answer} type="button" className="btn plain small" disabled={!editable}
-                onClick={() => open(<OtherSheet chargeId={id} answer={answer} title={ANSWERS[answer]} others={others} />)}>{ANSWERS[answer]}</button>
+                onClick={() => open(<OtherSheet sub={sub} chargeId={id} answer={answer} title={ANSWERS[answer]} others={others} />)}>{ANSWERS[answer]}</button>
             );
           }
           return (
-            <Quick key={answer} type="decide_charge" label={ANSWERS[answer]} done={`${sub.name}: answered`}
+            <Quick key={answer} type="decide_charge" seen={[chargesOf(sub.id)]} label={ANSWERS[answer]} done={`${sub.name}: answered`}
               input={{ charge_id: id, answer, ...(needsOther ? { other_id: others[0].id } : {}) }} />
           );
         })}

@@ -618,6 +618,13 @@ rules run only on the server. The exact shapes of `/api` and the tools go into
 - **Saving from the PWA.** Each change is one request with an `op_id`. If the connection
   drops, the form stays open and trying again sends the same ID, so nothing is applied
   twice.
+- **Forms that are out of date.** With each change the PWA names the records that the form
+  or button was based on, and what they were like. If one was changed elsewhere meanwhile,
+  the server saves nothing. The form says so, shows the current values where the owner
+  typed nothing, keeps the rest, and can be saved again. A button says so and changes
+  nothing. A price form depends on the price, or all prices for a new one, so a new charge
+  doesn't disturb it. *No bill*, recording a charge and the answers about a waiting one
+  depend on the charges.
 - **Who made a change.** `go-commons` checks which connector a token belongs to but
   doesn't pass it on. Its identity gets a field for it.
 - **Logs** contain IDs and counts, never names, amounts or accounts.

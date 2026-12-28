@@ -1,25 +1,28 @@
 import { useState } from "react";
 import type React from "react";
-import { Field, SaveForm, Sheet, useApp, useDone, useSave } from "./shared.tsx";
+import { Field, SaveForm, Sheet, useApp, useDone, useDraft, useSave } from "./shared.tsx";
 import { Quick } from "./Quick.tsx";
 import { MONTHS } from "../data/dates.ts";
 import { edited } from "../data/index.ts";
 import { joined } from "./text.ts";
-import type { PaymentMethod, PaymentMethodUse } from "../types.ts";
+import type { PaymentMethod, PaymentMethodUse, Snapshot } from "../types.ts";
 
 export function expiryText(expires: string): string {
   return `${expires.slice(5)}/${expires.slice(0, 4)}`;
+}
+
+function methodIn(snapshot: Snapshot, method: PaymentMethod): PaymentMethod {
+  return snapshot.payment_methods.find(({ id }) => id === method.id) ?? method;
 }
 
 export function MethodSheet({ method, onAdded }: { method?: PaymentMethod; onAdded?: (added: PaymentMethod) => void }): React.JSX.Element {
   const { snapshot, close } = useApp();
   const form = useSave();
   const done = useDone();
-  const [stored] = useState({ name: method?.name, last_digits: method?.last_digits, expires: method?.expires });
-  const [name, setName] = useState(method?.name ?? "");
-  const [digits, setDigits] = useState(method?.last_digits ?? "");
-  const [month, setMonth] = useState(method?.expires?.slice(5) ?? "");
-  const [year, setYear] = useState(method?.expires?.slice(0, 4) ?? "");
+  const stored = method && methodIn(form.basis, method);
+  const [{ name, digits, month, year }, patch] = useDraft({
+    name: stored?.name ?? "", digits: stored?.last_digits ?? "", month: stored?.expires?.slice(5) ?? "", year: stored?.expires?.slice(0, 4) ?? "",
+  });
   const thisYear = Number(snapshot.today.slice(0, 4));
   const years = [...new Set([...(year ? [Number(year)] : []), ...Array.from({ length: 16 }, (_, index) => thisYear + index)])].sort();
 
@@ -29,7 +32,7 @@ export function MethodSheet({ method, onAdded }: { method?: PaymentMethod; onAdd
       return;
     }
     const fields = { name, last_digits: digits.trim() || null, expires: month ? `${year}-${month}` : null };
-    void form.save("save_payment_method", method ? { id: method.id, ...edited(fields, stored) } : fields, result => {
+    void form.save("save_payment_method", stored ? { id: stored.id, ...edited(fields, { ...stored }) } : fields, stored ? [stored.id] : [], result => {
       if (onAdded && result.payment_method) {
         close();
         onAdded(result.payment_method);
@@ -42,19 +45,19 @@ export function MethodSheet({ method, onAdded }: { method?: PaymentMethod; onAdd
   return (
     <Sheet title={method ? method.label : "Add payment method"}>
       <SaveForm form={form} submit={submit} label={method ? "Save" : "Add"}>
-        <Field label="Name"><input value={name} maxLength={60} placeholder="Main card" onChange={event => setName(event.target.value)} /></Field>
+        <Field label="Name"><input value={name} maxLength={60} placeholder="Main card" onChange={event => patch({ name: event.target.value })} /></Field>
         <Field label="Last four digits" hint="Leave the rest out for PayPal, a bank transfer or an app store.">
-          <input inputMode="numeric" value={digits} maxLength={4} placeholder="1234" onChange={event => setDigits(event.target.value)} />
+          <input inputMode="numeric" value={digits} maxLength={4} placeholder="1234" onChange={event => patch({ digits: event.target.value })} />
         </Field>
         <div className="pair">
           <Field label="Expires in">
-            <select value={month} onChange={event => setMonth(event.target.value)}>
+            <select value={month} onChange={event => patch({ month: event.target.value })}>
               <option value="">no month</option>
               {MONTHS.map((text, index) => <option key={text} value={String(index + 1).padStart(2, "0")}>{text}</option>)}
             </select>
           </Field>
           <Field label="Year">
-            <select value={year} onChange={event => setYear(event.target.value)}>
+            <select value={year} onChange={event => patch({ year: event.target.value })}>
               <option value="">no year</option>
               {years.map(value => <option key={value}>{value}</option>)}
             </select>
@@ -65,13 +68,14 @@ export function MethodSheet({ method, onAdded }: { method?: PaymentMethod; onAdd
   );
 }
 
-export function MoveSheet({ from, to }: { from: PaymentMethod; to?: string }): React.JSX.Element {
-  const { snapshot, open } = useApp();
+export function MoveSheet({ from: given, to }: { from: PaymentMethod; to?: string }): React.JSX.Element {
+  const { open } = useApp();
   const form = useSave();
   const done = useDone();
-  const others = snapshot.payment_methods.filter(method => method.id !== from.id);
+  const from = methodIn(form.basis, given);
+  const others = form.basis.payment_methods.filter(method => method.id !== from.id);
   const [target, setTarget] = useState(to ?? others[0]?.id ?? "");
-  const users = snapshot.payment_methods.find(method => method.id === from.id)?.subscriptions ?? [];
+  const users = form.basis.payment_methods.find(method => method.id === from.id)?.subscriptions ?? [];
   // The one that is shown, also when the chosen one was removed meanwhile.
   const chosen = others.find(method => method.id === target) ?? others[0];
   const addNew = () => open(<MethodSheet onAdded={added => open(<MoveSheet from={from} to={added.id} />)} />);
@@ -81,7 +85,7 @@ export function MoveSheet({ from, to }: { from: PaymentMethod; to?: string }): R
         form={form} label={others.length > 0 ? "Move" : "Add a new card"}
         submit={() => {
           if (!chosen) addNew();
-          else void form.save("move_subscriptions", { from: from.id, to: chosen.id }, result => done(`Moved to ${chosen.label}`, result));
+          else void form.save("move_subscriptions", { from: from.id, to: chosen.id }, [from.id, chosen.id], result => done(`Moved to ${chosen.label}`, result));
         }}
         extra={others.length > 0 && <button type="button" className="btn plain" onClick={addNew}>Add a new card</button>}
       >
@@ -121,7 +125,7 @@ export function PaymentMethods(): React.JSX.Element {
                 {method.subscriptions.length > 0 && (
                   <button type="button" className="btn plain small" disabled={!editable} onClick={() => open(<MoveSheet from={method} />)}>Move subscriptions</button>
                 )}
-                <Quick type="remove_payment_method" input={{ id: method.id }} label="Remove" done={`${method.label} removed`} />
+                <Quick type="remove_payment_method" input={{ id: method.id }} seen={[method.id]} label="Remove" done={`${method.label} removed`} />
               </span>
             </li>
           ))}

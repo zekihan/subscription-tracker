@@ -92,7 +92,7 @@ export function History({ subscriptionId }: { subscriptionId?: string }): React.
             <li key={change.id} className="row">
               <span className="n">{change.text}<small>{change.by === "PWA" ? "you" : change.by}, {timeText(change.at, snapshot.time_zone, snapshot.today)}</small></span>
               {change.can_undo
-                ? <Quick type="undo" input={{ change_id: change.id }} label="Undo" done="Undone" />
+                ? <Quick type="undo" input={{ change_id: change.id }} seen={[]} label="Undo" done="Undone" />
                 : <span className="gone">changed since</span>}
             </li>
           ))}

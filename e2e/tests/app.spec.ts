@@ -243,8 +243,15 @@ test("says no bill again after it was undone", async ({ page, signIn }) => {
   await expect(list).toHaveCount(0);
 });
 
+const OUTDATED = /^This was changed elsewhere meanwhile, so nothing is saved yet/;
+
 test("an open form writes nothing back over a newer correction", async ({ page, signIn }) => {
   await signIn();
+  const save = async (label: string) => {
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: label, exact: true }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(OUTDATED);
+  };
   const ids = await addExample(page);
   const spotify = async () => (await snapshot(page)).subscriptions.find(sub => sub.id === ids.Spotify)!;
 
@@ -252,6 +259,10 @@ test("an open form writes nothing back over a newer correction", async ({ page, 
   await page.getByRole("button", { name: /^Since 5 June/ }).click();
   await change(page, "update_price", { price_id: (await spotify()).price.id, amount: "109.90" });
   await page.getByRole("dialog").getByRole("button", { name: "Yearly" }).click();
+  await save("Correct");
+  await expect(page.getByLabel("Amount")).toHaveValue("109,90");
+  await expect(page.getByRole("button", { name: "Yearly" })).toHaveAttribute("aria-pressed", "true");
+  expect((await spotify()).price.interval_unit).toBe("month");
   await page.getByRole("dialog").getByRole("button", { name: "Correct" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect((await spotify()).price).toMatchObject({ amount: { minor: 10990 }, interval_unit: "year" });
@@ -263,6 +274,8 @@ test("an open form writes nothing back over a newer correction", async ({ page, 
   await change(page, "update_charge", { charge_id: bill.id, amount: "4.90" });
   await page.getByRole("dialog").getByText("More", { exact: true }).click();
   await page.getByLabel("Note").fill("two servers");
+  await save("Correct");
+  await expect(page.getByLabel("Amount", { exact: true })).toHaveValue("4,90");
   await page.getByRole("dialog").getByRole("button", { name: "Correct" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect((await snapshot(page)).subscriptions.find(sub => sub.id === ids.AWS)!.charges[0].receipt)
@@ -273,6 +286,8 @@ test("an open form writes nothing back over a newer correction", async ({ page, 
   const [card] = (await snapshot(page)).payment_methods;
   await change(page, "save_payment_method", { id: card.id, expires: "2031-01" });
   await page.getByRole("dialog").getByLabel("Name").fill("Old card");
+  await save("Save");
+  await expect(page.getByLabel("Year")).toHaveValue("2031");
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Old card 1234")).toBeVisible();
   expect((await snapshot(page)).payment_methods[0]).toMatchObject({ name: "Old card", expires: "2031-01" });
@@ -397,4 +412,100 @@ test("an amount keeps the currency and interval that it was typed with", async (
   await expect(sheet.getByLabel("Amount", { exact: true })).toHaveValue("96,00");
   await sheet.getByRole("button", { name: "Card statement" }).click();
   await expect(sheet.getByLabel("Amount", { exact: true })).toHaveValue("");
+});
+
+test("a form that is out of date shows what is there now and keeps what was typed", async ({ page, signIn }) => {
+  await signIn();
+  const ids = await addExample(page);
+  const spotify = async () => (await snapshot(page)).subscriptions.find(sub => sub.id === ids.Spotify)!;
+  const dialog = page.getByRole("dialog");
+  const alert = dialog.getByRole("alert");
+  await page.goto(`/subscriptions/${ids.Spotify}`);
+
+  // Only the amount is typed, and the interval was corrected meanwhile.
+  await page.getByRole("button", { name: /^Since 5 June/ }).click();
+  await change(page, "update_price", { price_id: (await spotify()).price.id, interval_unit: "year" });
+  await dialog.getByLabel("Amount").fill("119,90");
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(alert).toHaveText(OUTDATED);
+  await expect(dialog.getByRole("button", { name: "Yearly" })).toHaveAttribute("aria-pressed", "true");
+  await expect(dialog.getByLabel("Amount")).toHaveValue("119,90");
+  expect((await spotify()).price).toMatchObject({ amount: { minor: 9990 }, interval_unit: "year" });
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await spotify()).price).toMatchObject({ amount: { minor: 11990 }, interval_unit: "year" });
+  await change(page, "update_price", { price_id: (await spotify()).price.id, interval_unit: "month" });
+  await page.reload();
+
+  // A new charge doesn't disturb it.
+  await page.getByRole("button", { name: /^Since 5 June/ }).click();
+  await change(page, "record_charges", { id: ids.Spotify, charges: [{ kind: "refund", date: "2026-12-20", amount: "5", currency: "TRY" }] });
+  await dialog.getByLabel("Amount").fill("99,90");
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Another price was added after the one that the new price starts from.
+  await page.getByRole("button", { name: "Change price" }).click();
+  await change(page, "change_price", { id: ids.Spotify, interval_unit: "year", from: "2027-01-05" });
+  await dialog.getByLabel("Amount").fill("129,90");
+  await dialog.getByRole("textbox", { name: "From" }).fill("2027-02-05");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(alert).toHaveText(OUTDATED);
+  await expect(dialog.getByRole("button", { name: "Yearly" })).toHaveAttribute("aria-pressed", "true");
+  await expect(dialog.getByRole("textbox", { name: "From" })).toHaveValue("2027-02-05");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await spotify()).prices[0]).toMatchObject({ amount: { minor: 12990 }, interval_unit: "year" });
+
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await change(page, "update_subscription", { id: ids.Spotify, tags: ["music"], notes: "elsewhere" });
+  await dialog.getByLabel("Notes").fill("typed");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(alert).toHaveText(OUTDATED);
+  await expect(dialog.getByLabel("Tags")).toHaveValue("music");
+  await expect(dialog.getByLabel("Notes")).toHaveValue("typed");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await spotify()).toMatchObject({ tags: ["music"], notes: "typed" });
+
+  await page.getByRole("button", { name: "Mark as cancelled" }).click();
+  await change(page, "end_subscription", { id: ids.Spotify, ends_on: "2027-04-05" });
+  await dialog.getByRole("button", { name: "Mark as cancelled" }).click();
+  await expect(alert).toHaveText(OUTDATED);
+  await expect(dialog.getByLabel("Ends on")).toHaveValue("2027-04-05");
+  await change(page, "remove_subscription", { id: ids.Spotify });
+  await dialog.getByLabel("Ends on").fill("2027-05-05");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(alert).toHaveText("This was removed elsewhere meanwhile.");
+});
+
+test("a button that is out of date changes nothing", async ({ page, signIn }) => {
+  await signIn();
+  const hosting = await change(page, "add_subscription", {
+    name: "Hosting", kind: "variable", currency: "USD", interval_unit: "month", first_charge_on: "2026-12-10",
+  });
+  const id = hosting.subscription!.id;
+  await page.reload();
+  const list = page.getByTestId("to-check");
+  await expect(list.getByRole("button", { name: "No bill" })).toBeVisible();
+  await change(page, "record_charges", { id, charges: [{ date: "2026-12-10", amount: "7", currency: "USD" }] });
+  await list.getByRole("button", { name: "No bill" }).click();
+  await expect(page.getByText("This was changed elsewhere meanwhile, so nothing was saved. Look at it again.")).toBeVisible();
+  await expect(list.getByRole("button", { name: "No bill" })).toHaveCount(0);
+  const { subscriptions } = await snapshot(page);
+  expect(subscriptions.find(sub => sub.id === id)!.charges.map(({ amount }) => amount.minor)).toEqual([700]);
+});
+
+test("a plan that ends can be resumed, also with a new price before the end", async ({ page, signIn }) => {
+  await signIn();
+  const ids = await addExample(page);
+  await change(page, "end_subscription", { id: ids.Spotify, ends_on: "2027-03-05" });
+  await change(page, "change_price", { id: ids.Spotify, amount: "119.90", from: "2027-01-05" });
+  await page.goto(`/subscriptions/${ids.Spotify}`);
+  await expect(page.getByTestId("lead")).toContainText("until it ends on 5 March");
+  await page.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Mark as cancelled" })).toBeVisible();
+  expect((await snapshot(page)).subscriptions.find(sub => sub.id === ids.Spotify)).toMatchObject({ status: "active", ends_on: null });
 });
