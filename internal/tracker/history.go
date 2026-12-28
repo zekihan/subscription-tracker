@@ -319,6 +319,22 @@ func (current *state) revert(change *store.Change) (rows, error) {
 		return nil, err
 	}
 
+	reverted, err := current.without(edits)
+	if err != nil {
+		return nil, err
+	}
+
+	forgetRemovedCharges(reverted)
+
+	if movedAcrossEnd(current.before, reverted) || !consistent(current.before, reverted) {
+		return nil, errChangedSince
+	}
+
+	return reverted, nil
+}
+
+// without returns the records with some edits taken back.
+func (current *state) without(edits []edit) (rows, error) {
 	reverted := maps.Clone(current.before)
 
 	for _, one := range edits {
@@ -334,12 +350,6 @@ func (current *state) revert(change *store.Change) (rows, error) {
 		} else {
 			current.revertCreated(reverted, name)
 		}
-	}
-
-	forgetRemovedCharges(reverted)
-
-	if movedAcrossEnd(current.before, reverted) || !consistent(current.before, reverted) {
-		return nil, errChangedSince
 	}
 
 	return reverted, nil

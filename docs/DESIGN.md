@@ -350,6 +350,8 @@ an earlier date appears. A stored rate never changes.
   further away still counts as charged. The answer names the date and says which, so that
   a payment that was never taken can be recorded as 0. It does so too when another part of
   the price changes with the billing day, which leaves the old date as it is.
+- When a price is removed or corrected and a date that had moved is back, the answer says
+  that it is a billing date again.
 - A **correction** edits any price that was entered wrongly, also an old one, and the
   months it covers recalculate. A price that never applied, such as an increase that was
   called off, is removed. A subscription keeps at least one price.

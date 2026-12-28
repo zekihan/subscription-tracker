@@ -274,7 +274,9 @@ The price fields are `kind`, `amount`, `currency`, `interval_unit`, `interval_co
 `note` is `null` while the billing day stays. Otherwise it is a sentence for the owner about
 the last billing date before the new price, such as "5 January is no longer a billing
 date." or "5 January still counts as paid. Record 0 for it if it wasn't taken." It has a
-second sentence when the last date before the price that follows changes too.
+second sentence when the last date before the price that follows changes too. A date that
+had moved and is back is named as well: "25 December is a billing date again." A request
+that is repeated right away gets the same `note` again.
 
 ### Charges
 

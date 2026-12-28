@@ -248,6 +248,61 @@ func TestNoteBeforeTheNextPrice(t *testing.T) {
 	fixture.check(fixture.must(OpRemovePrice, `{"price_id":"{next}"}`), map[string]any{"note": nil})
 }
 
+func TestNoteOfARepeatedCorrection(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05"}`)
+	fixture.must(
+		OpChangePrice, `{"id":"{plan}","first_charge_on":"2026-11-15","amount":"120"}`,
+	)
+
+	plan := fixture.must("get_subscription", `{"id":"{plan}"}`)
+	fixture.ids["first"] = at(plan, "subscription.prices.1.id").(string)
+
+	for _, test := range []struct{ input, note string }{
+		{`{"price_id":"{first}","amount":"120"}`, "5 November is no longer a billing date."},
+		{
+			`{"price_id":"{first}","amount":"110"}`,
+			"5 November still counts as paid. Record 0 for it if it wasn't taken.",
+		},
+	} {
+		first := fixture.must(OpUpdatePrice, test.input)
+		fixture.check(first, map[string]any{"changed": true, "note": test.note})
+
+		for range 2 {
+			fixture.check(fixture.must(OpUpdatePrice, test.input), map[string]any{
+				"changed": false, "change_id": first["change_id"], "note": test.note,
+			})
+		}
+	}
+}
+
+func TestADateThatIsABillingDateAgain(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-25"}`)
+
+	moved := fixture.must(OpChangePrice, `{"id":"{plan}","first_charge_on":"2027-01-03"}`)
+	fixture.check(moved, map[string]any{"note": "25 December is no longer a billing date."})
+	fixture.ids["price"] = at(moved, "price.id").(string)
+	fixture.check(fixture.must(OpRemovePrice, `{"price_id":"{price}"}`),
+		map[string]any{"changed": true, "note": "25 December is a billing date again."})
+
+	// A correction can bring it back as well.
+	moved = fixture.must(OpChangePrice, `{"id":"{plan}","first_charge_on":"2027-01-03"}`)
+	fixture.ids["price"] = at(moved, "price.id").(string)
+	correct := `{"price_id":"{price}","first_charge_on":"2027-01-25"}`
+
+	for range 2 {
+		fixture.check(fixture.must(OpUpdatePrice, correct),
+			map[string]any{"note": "25 December is a billing date again."})
+	}
+}
+
 func TestPagesRepeatNothing(t *testing.T) {
 	t.Parallel()
 
