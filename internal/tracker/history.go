@@ -78,7 +78,7 @@ func (current *state) commitUndo(
 
 	change := &store.Change{
 		Undoes: undoes, ID: newID(), Actor: caller.Actor, Op: op, Text: text,
-		Body: string(body), Request: caller.Input,
+		Body: store.Body(body), Request: caller.Input,
 		SubscriptionIDs: subscriptionIDs, Seq: 0, CreatedAt: current.stamp,
 	}
 

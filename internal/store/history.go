@@ -20,7 +20,7 @@ type Change struct {
 	Actor  string  `db:"actor"`
 	Op     string  `db:"op"`
 	Text   string  `db:"text"`
-	Body   string  `db:"body"`
+	Body   Body    `db:"body"`
 	// Request identifies the input, to recognize it when it is repeated.
 	Request         string       `db:"request"`
 	SubscriptionIDs List[string] `db:"subscription_ids"`
