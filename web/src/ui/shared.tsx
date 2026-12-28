@@ -1,0 +1,204 @@
+import { cloneElement, createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import type React from "react";
+import type { ReactElement, ReactNode } from "react";
+import { getStore, newOp } from "../data/index.ts";
+import type { Op, StoreState } from "../data/index.ts";
+import type { OpResult, Snapshot } from "../types.ts";
+
+/** What every screen shows and whether changes can be saved now. */
+export interface AppData {
+  snapshot: Snapshot;
+  state: StoreState;
+  editable: boolean;
+  open: (sheet: ReactNode) => void;
+  close: () => void;
+}
+
+export const AppContext = createContext<AppData | null>(null);
+
+export function useApp(): AppData {
+  const app = useContext(AppContext);
+  if (!app) throw new Error("missing app context");
+  return app;
+}
+
+export function Notes({ text }: { text: string }): React.JSX.Element {
+  return (
+    <>
+      {text.split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]])/g).map((part, index) => index % 2 === 1
+        ? <a key={index} href={part} target="_blank" rel="noopener noreferrer">{part}</a>
+        : part)}
+    </>
+  );
+}
+
+export function Sheet({ title, children }: { title: string; children: ReactNode }): React.JSX.Element {
+  const { close } = useApp();
+  const ref = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const previous = document.activeElement;
+    dialog.showModal();
+    heading.current?.focus();
+    return () => {
+      dialog.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
+  return (
+    <dialog ref={ref} className="sheet" aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close(); }}>
+      <div className="sheet-head">
+        <h2 id={titleId} tabIndex={-1} ref={heading}>{title}</h2>
+        <button type="button" className="close" onClick={close} aria-label="Close">×</button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+export type Saving = "idle" | "saving" | "unknown";
+
+/**
+ * Saves changes from a sheet. When the connection drops, the outcome is
+ * unknown: the same request is sent again until there is an answer, so that
+ * nothing is applied twice.
+ */
+export function useSave(): {
+  saving: Saving;
+  error: string;
+  setError: (message: string) => void;
+  save: (type: string, input: object, done?: (result: OpResult) => void) => Promise<void>;
+  retry: () => Promise<void>;
+} {
+  const store = getStore();
+  const [saving, setSaving] = useState<Saving>("idle");
+  const [error, setError] = useState("");
+  const pending = useRef<{ op: Op; done?: (result: OpResult) => void } | null>(null);
+
+  async function send(): Promise<void> {
+    if (!pending.current) return;
+    setSaving("saving");
+    setError("");
+    try {
+      const { op, done } = pending.current;
+      const response = await store.change(op);
+      pending.current = null;
+      setSaving("idle");
+      if (response.ok && response.result) done?.(response.result);
+      else setError(response.error?.message ? sentence(response.error.message) : "It could not be saved.");
+    } catch {
+      setSaving("unknown");
+    }
+  }
+
+  return {
+    saving,
+    error,
+    setError,
+    save: (type, input, done) => {
+      pending.current = { op: newOp(type, input), done };
+      return send();
+    },
+    retry: send,
+  };
+}
+
+const FIELD_NAMES: Record<string, string> = {
+  first_charge_on: "The first charge date", interval_count: "The interval", interval_unit: "The interval", notice_days: "The notice",
+  billing_day: "The billing day", trial_started_on: "The start of the trial", ends_on: "The end date", last_digits: "The last digits",
+  original_amount: "The original amount", billing_date: "The billing date", statement_names: "The statement names",
+};
+
+/** Turns a refusal of the server into a sentence for the form. */
+export function sentence(message: string): string {
+  const [first] = message.split(" ", 1);
+  const text = FIELD_NAMES[first] ? FIELD_NAMES[first] + message.slice(first.length) : message;
+  return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
+}
+
+/** A form in a sheet, with its save button, errors and "Try again". */
+export function SaveForm({ form, submit, label = "Save", children, extra }: {
+  form: ReturnType<typeof useSave>;
+  submit: () => void;
+  label?: string;
+  children: ReactNode;
+  extra?: ReactNode;
+}): React.JSX.Element {
+  const { editable } = useApp();
+  const unknown = form.saving === "unknown";
+  return (
+    <form
+      noValidate
+      onSubmit={event => {
+        event.preventDefault();
+        if (unknown) void form.retry();
+        else if (form.saving === "idle" && editable) submit();
+      }}
+    >
+      <div className="sheet-body">
+        <fieldset disabled={form.saving !== "idle"}>{children}</fieldset>
+      </div>
+      <div className="sheet-foot">
+        {form.error && <p className="error" role="alert">{form.error}</p>}
+        {unknown && (
+          <p className="error" role="alert">
+            The connection was lost, so it may or may not be saved. Try again: it is never saved twice.
+          </p>
+        )}
+        {!editable && !unknown && <p className="hint">You are offline. Changes can be saved again when there is a connection.</p>}
+        <div className="acts">
+          <button type="submit" className="btn" disabled={form.saving === "saving" || (!editable && !unknown)}>
+            {unknown ? "Try again" : form.saving === "saving" ? "Saving…" : label}
+          </button>
+          {!unknown && extra}
+        </div>
+      </div>
+    </form>
+  );
+}
+
+/** Closes the sheet and says what happened, with an Undo. */
+export function useDone(): (message: string, result: OpResult) => void {
+  const { close } = useApp();
+  return (message, result) => {
+    close();
+    getStore().pushToast(result.changed ? message : "It was like that already.", result.changed ? result.change_id ?? undefined : undefined);
+  };
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactElement<React.AriaAttributes> }): React.JSX.Element {
+  const hintId = useId();
+  return (
+    <div className="field">
+      <label>
+        <span>{label}</span>
+        {hint ? cloneElement(children, { "aria-describedby": hintId }) : children}
+      </label>
+      {hint && <small id={hintId}>{hint}</small>}
+    </div>
+  );
+}
+
+/** A choice between a few values, as in the tabs. */
+export function Choice<T extends string>({ label, value, options, onChange }: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}): React.JSX.Element {
+  return (
+    <div className="tabs" role="group" aria-label={label}>
+      {options.map(([option, text]) => (
+        <button key={option} type="button" aria-pressed={value === option} onClick={() => onChange(option)}>{text}</button>
+      ))}
+    </div>
+  );
+}
+
+/** Names typed with commas between them. */
+export function splitNames(text: string): string[] {
+  return text.split(",").map(name => name.trim()).filter(Boolean);
+}

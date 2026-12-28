@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { ensureLatestApp } from "./data/service-worker.ts";
+import { ensureLatestApp, getStore } from "./data/index.ts";
 import "./index.css";
 import App from "./ui/App.tsx";
 
@@ -13,4 +13,6 @@ createRoot(root).render(
   </StrictMode>,
 );
 
-void ensureLatestApp();
+void ensureLatestApp().then(reloading => {
+  if (!reloading) return getStore().startup();
+});
