@@ -1,0 +1,43 @@
+name: PR Workflow
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+
+  workflow_call:
+    inputs:
+      publishing:
+        description: Run container and release validation before publication
+        type: boolean
+        default: false
+concurrency:
+  group: pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: zekihan/release-workflows/.github/workflows/go-checks.yaml@b9e0a6063efc46d790c74e42cecc3269a893b092 # main
+    with:
+      node-version: '26.15.1' # renovate: depName=node datasource=node-version versioning=node
+      node-cache-dependency-path: web/package-lock.json
+      prepare-command: |
+        node .github/scripts/check_node_version.mjs
+        sudo apt-get update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends make build-essential
+        sh .github/scripts/install_build_deps.sh
+        npm --prefix web run build
+
+  pr:
+    name: pr
+    needs: checks
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$CHECKS_RESULT" = success
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
