@@ -585,6 +585,106 @@ test("a trial with a paid month before its end can be resumed", async ({ page, s
   expect((await snapshot(page)).subscriptions.find(sub => sub.id === id)).toMatchObject({ status: "trial", ends_on: null });
 });
 
+test("a charge form suggests the price of its date", async ({ page, signIn }) => {
+  await signIn();
+  const id = (await change(page, "add_subscription", {
+    name: "Editor", amount: "50", currency: "TRY", interval_unit: "month", first_charge_on: "2026-08-05",
+  })).subscription!.id;
+  await change(page, "change_price", { id, amount: "100", from: "2026-12-05" });
+  await change(page, "change_price", { id, amount: "9", currency: "USD", from: "2026-10-05" });
+  await change(page, "change_price", { id, amount: "50", currency: "TRY", from: "2026-11-05" });
+  await change(page, "change_price", { id, kind: "variable", amount: null, currency: "USD", from: "2026-09-05" });
+  await page.goto(`/subscriptions/${id}`);
+  const dialog = page.getByRole("dialog");
+  const amount = dialog.getByLabel("Amount", { exact: true });
+  const currency = dialog.getByLabel("Currency");
+  const date = dialog.getByLabel("Date", { exact: true });
+  await page.getByTestId("charges").getByRole("button", { name: /^5 November/ }).click();
+  await expect(amount).toHaveValue("50,00");
+  await expect(dialog.getByText("The fixed price counts by itself.")).toBeVisible();
+  await date.fill("2026-12-05");
+  await expect(amount).toHaveValue("100,00");
+  await date.fill("2026-10-05");
+  await expect(amount).toHaveValue("9,00");
+  await expect(currency).toHaveValue("USD");
+  // A statement line is in lira, whatever the price is in.
+  await dialog.getByRole("button", { name: "Card statement" }).click();
+  await expect(amount).toHaveValue("");
+  await dialog.getByRole("button", { name: "Receipt" }).click();
+  await expect(amount).toHaveValue("9,00");
+  await date.fill("2026-09-05");
+  await expect(amount).toHaveValue("");
+  await expect(dialog.getByText("The fixed price counts by itself.")).toHaveCount(0);
+  // From here on it is the owner's amount, and it keeps its currency.
+  await date.fill("2026-12-05");
+  await amount.fill("60");
+  await date.fill("2026-10-05");
+  await expect(amount).toHaveValue("60");
+  await expect(currency).toHaveValue("TRY");
+  await date.fill("2026-11-05");
+  await dialog.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // The price that can stay is that of the charge.
+  await page.getByTestId("charges").getByRole("button", { name: /^5 November/ }).click();
+  await dialog.getByRole("button", { name: /^5 November/ }).click();
+  await expect(dialog.getByLabel("The price stays")).toBeVisible();
+  await date.fill("2026-09-05");
+  await expect(dialog.getByLabel("The price stays")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await page.getByTestId("charges").getByRole("listitem").filter({ hasText: "5 September" }).getByRole("button", { name: "No bill" }).click();
+  await expect(page.getByTestId("charges").getByRole("button", { name: "No bill" })).toHaveCount(0);
+  const { charges } = (await snapshot(page)).subscriptions.find(sub => sub.id === id)!;
+  expect(charges.find(charge => charge.date === "2026-09-05")?.amount).toMatchObject({ minor: 0, currency: "USD" });
+  expect(charges.find(charge => charge.date === "2026-11-05")?.amount).toMatchObject({ minor: 6000, currency: "TRY" });
+});
+
+test("a charge form fits the source that was corrected elsewhere", async ({ page, signIn }) => {
+  await signIn();
+  const ids = await addExample(page);
+  const dialog = page.getByRole("dialog");
+  const aws = async () => (await snapshot(page)).subscriptions.find(sub => sub.id === ids.AWS)!;
+  await change(page, "record_charges", { id: ids.AWS, charges: [
+    { source: "statement", kind: "extra", date: "2026-12-20", amount: "100", currency: "TRY", original_amount: "2", original_currency: "EUR" },
+  ] });
+  await page.goto(`/subscriptions/${ids.AWS}`);
+  const extra = async () => (await aws()).charges.find(charge => charge.kind === "extra")!;
+  const edit = async () => {
+    await page.getByTestId("charges").getByRole("button", { name: /^20 December/ }).click();
+    await dialog.getByRole("button", { name: /^20 December/ }).click();
+  };
+  const charge_id = (await extra()).statement!.id;
+
+  // The foreign amount that was typed has no field any more.
+  await edit();
+  await dialog.getByLabel("Foreign amount it prints").fill("3");
+  await dialog.getByText("More", { exact: true }).click();
+  await dialog.getByLabel("Note").fill("first");
+  await change(page, "update_charge", { charge_id, source: "receipt", amount: "2", currency: "EUR", original_amount: null, original_currency: null });
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(OUTDATED);
+  await expect(dialog.getByLabel("Foreign amount it prints")).toHaveCount(0);
+  await expect(dialog.getByRole("alert")).not.toContainText("enter the amount again");
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await extra()).receipt).toMatchObject({ amount: { minor: 200, currency: "EUR" }, original: null, note: "first" });
+
+  // The other way round, the currency that was typed can't be that of a statement line.
+  await page.reload();
+  await edit();
+  await dialog.getByLabel("Currency").selectOption("USD");
+  await dialog.getByLabel("Amount").fill("3");
+  await change(page, "update_charge", { charge_id, source: "statement", amount: "110", currency: "TRY" });
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("The charge is now an extra of ₺110,00, so enter the amount again.");
+  await expect(dialog.getByLabel("Currency").first()).toHaveValue("TRY");
+  await dialog.getByLabel("Amount", { exact: true }).fill("120");
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await extra()).statement).toMatchObject({ amount: { minor: 12000, currency: "TRY" }, note: "first" });
+});
+
 test("moving asks again when the chosen card was removed", async ({ page, signIn }) => {
   await signIn();
   const ids = await addExample(page);

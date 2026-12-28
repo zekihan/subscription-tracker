@@ -584,8 +584,10 @@ so either can be revoked alone. Only the owner's identity is accepted.
   next 12, with a line at the estimated monthly cost. Arrows move back a year at a time.
   Filters by tag, person and payment method.
 - **Subscription.** Every field, the price history and the charges. Prices and charges
-  open to correct or remove them. Actions to change the price, record a charge, refund or
-  extra, end, resume and remove. Every date field accepts past dates.
+  open to correct or remove them. A charge form suggests the amount and currency of the
+  price in effect on its date, until the owner types one. Actions to change the price,
+  record a charge, refund or extra, end, resume and remove. Every date field accepts
+  past dates.
 - **Add.** Name, amount, fixed or variable, how often (monthly, yearly, every 2 years or
   another interval) and first charge date. A trial, an end date and the other fields are
   folded away.
@@ -630,11 +632,11 @@ rules run only on the server. The exact shapes of `/api` and the tools go into
   exchange rate only counts when it changes what forms a charge or waits.
   - A typed amount is cleared when its currency, interval or kind was changed, and the
     form says what the price or charge is now.
-  - A change that doesn't say what it is based on is refused with the advice to reload the
-    app. That is a page from before an update. New subscriptions and payment methods, and
   - What the form shows then is something that could have been filled in. A statement line
     is in TRY, nothing hidden is required, and a choice that was removed, such as a card,
     has to be made again.
+  - A change that doesn't say what it is based on is refused with the advice to reload the
+    app. That is a page from before an update. New subscriptions and payment methods, and
     undoing, need no mark.
 - **Who made a change.** `go-commons` checks which connector a token belongs to but
   doesn't pass it on. Its identity gets a field for it.

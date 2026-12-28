@@ -1,6 +1,7 @@
 import type React from "react";
 import { formatMoney } from "../data/amounts.ts";
 import { MONTHS, longDate } from "../data/dates.ts";
+import { priceOn } from "../data/index.ts";
 import { ChangePriceSheet } from "./PriceSheets.tsx";
 import { ChargeRecordSheet, OtherSheet } from "./ChargeSheets.tsx";
 import { MoveSheet } from "./MethodSheets.tsx";
@@ -95,7 +96,7 @@ export function NoBill({ sub, date }: { sub: Subscription; date: string }): Reac
   return (
     <Quick
       type="record_charges" label="No bill" done={`${sub.name}: no bill`}
-      input={{ id: sub.id, charges: [{ date, billing_date: date, amount: "0", currency: sub.price.currency }] }}
+      input={{ id: sub.id, charges: [{ date, billing_date: date, amount: "0", currency: priceOn(sub, date).currency }] }}
       seen={[sub.id]}
       next={({ results }) => results?.[0]?.result === "removed before"
         ? { type: "decide_charge", input: { charge_id: results[0].charge_ids[0], answer: "add" } } : undefined}

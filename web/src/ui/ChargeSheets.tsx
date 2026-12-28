@@ -2,7 +2,7 @@ import { useState } from "react";
 import type React from "react";
 import { editable as editableAmount, formatMoney, HOME } from "../data/amounts.ts";
 import { longDate } from "../data/dates.ts";
-import { edited, recordIn, subIn } from "../data/index.ts";
+import { edited, priceOn, recordIn, subIn } from "../data/index.ts";
 import type { Meaning } from "../data/index.ts";
 import { AmountField, priceAgain, useAmountReader } from "./fields.tsx";
 import { Choice, Field, SaveForm, Sheet, useApp, useDone, useDraft, useSave } from "./shared.tsx";
@@ -75,6 +75,23 @@ function ChargeFields({ draft, onChange, isNew }: { draft: Draft; onChange: (pat
 /** What gives an amount its meaning. */
 const CHARGE_MEANING: Meaning<Draft> = { amount: ["currency", "source", "kind"], originalAmount: ["originalCurrency"] };
 
+/** Takes out what was typed for a receipt when a statement line, which is in lira, is shown now. */
+function fitSource<T extends Draft>(typed: Partial<T>, stored: T): Partial<T> {
+  const { source, currency } = { ...stored, ...typed };
+  if (source !== "statement" || currency === HOME) return typed;
+  return { ...typed, currency: HOME, ...(stored.currency === HOME ? {} : { amount: "" }) };
+}
+
+/** Whether an amount that is shown has to be typed again. */
+function asksAgain(cleared: (keyof Draft | "keepPrice")[], { source }: Draft): boolean {
+  return cleared.some(field => field !== "originalAmount" || source === "statement");
+}
+
+/** The day whose price a charge is compared with. */
+function dayOf({ kind, date, billingDate }: Pick<Draft, "kind" | "date" | "billingDate">): string {
+  return kind === "regular" && billingDate || date;
+}
+
 function useDraftReader(): (draft: Draft) => { fields: Record<string, unknown>; error: string } {
   const read = useAmountReader();
   return draft => {
@@ -108,13 +125,34 @@ export function ChargeRecordSheet({ sub: given, date, kind = "regular" }: { sub:
   const done = useDone();
   const read = useDraftReader();
   const sub = subIn(form.basis, given);
-  const latest = [...sub.missing.map(missing => missing.billing_date), ...sub.charges.flatMap(charge => charge.billing_date ?? [])]
+  const billed = sub.charges.filter(charge => charge.state !== "assumed" || charge.amount.minor !== 0);
+  const latest = [...sub.missing.map(missing => missing.billing_date), ...billed.flatMap(charge => charge.billing_date ?? [])]
     .filter(on => on <= snapshot.today).sort().at(-1);
-  const { draft, cleared, patch } = useDraft<Draft>({
-    source: "receipt", kind, date: date ?? latest ?? snapshot.today, currency: sub.price.currency, originalAmount: "", billingDate: "", note: "",
-    amount: sub.price.kind === "fixed" ? editableAmount(sub.price.amount) : "", copies: "1",
-    originalCurrency: sub.price.currency === HOME ? "USD" : sub.price.currency,
-  }, CHARGE_MEANING);
+  // From the first amount or currency on, the ones shown stay, so that an amount never changes its currency.
+  const [typedOn, setTypedOn] = useState<string>();
+  const { draft, cleared, patch } = useDraft<Draft>(typed => {
+    const stored: Draft = {
+      source: "receipt", kind, date: date ?? latest ?? snapshot.today, currency: HOME, amount: "", originalAmount: "", originalCurrency: "USD",
+      billingDate: "", note: "", copies: "1",
+    };
+    const { source, date: on, ...rest } = { ...stored, ...typed };
+    const { kind: priceKind, amount, currency } = priceOn(sub, typedOn ?? dayOf({ ...rest, date: on || stored.date }));
+    const fits = source === "receipt" || currency === HOME;
+    return {
+      ...stored, currency: fits ? currency : HOME, originalCurrency: currency === HOME ? "USD" : currency,
+      amount: fits && priceKind === "fixed" && amount?.minor ? editableAmount(amount) : "",
+    };
+  }, CHARGE_MEANING, fitSource);
+  const price = priceOn(sub, dayOf(draft));
+
+  function change(typed: Partial<Draft>): void {
+    if (typed.source) {
+      patch(typedOn ? { currency: draft.currency, amount: draft.amount, ...typed } : { source: typed.source });
+      return;
+    }
+    if (["amount", "currency", "originalAmount", "originalCurrency"].some(field => field in typed)) setTypedOn(typedOn ?? dayOf(draft));
+    patch(typed);
+  }
 
   function submit(): void {
     const { fields, error } = read(draft);
@@ -136,9 +174,9 @@ export function ChargeRecordSheet({ sub: given, date, kind = "regular" }: { sub:
 
   return (
     <Sheet title={`${sub.name}: record charge`}>
-      <SaveForm form={form} submit={submit} label="Record" again={cleared.length > 0 ? priceAgain(sub.price) : ""}>
-        <ChargeFields draft={draft} onChange={patch} isNew />
-        {sub.price.kind === "fixed" && <p className="hint">The fixed price counts by itself. Record a charge when it was different, or an extra or a refund.</p>}
+      <SaveForm form={form} submit={submit} label="Record" again={asksAgain(cleared, draft) ? priceAgain(priceOn(sub, typedOn ?? dayOf(draft))) : ""}>
+        <ChargeFields draft={draft} onChange={change} isNew />
+        {price.kind === "fixed" && <p className="hint">The fixed price counts by itself. Record a charge when it was different, or an extra or a refund.</p>}
       </SaveForm>
     </Sheet>
   );
@@ -222,7 +260,12 @@ export function EditChargeSheet({ sub: given, record: opened }: { sub: Subscript
     billingDate: record.billing_date ?? "", note: record.note, copies: "1",
     keepPrice: record.keep_price,
   };
-  const { draft, cleared, patch } = useDraft(stored, CHARGE_MEANING);
+  const { draft, cleared, patch } = useDraft(() => stored, CHARGE_MEANING, fitSource);
+  // An early or late payment is for the price of its billing date.
+  const charge = sub.charges.find(({ receipt, statement }) => receipt?.id === record.id || statement?.id === record.id);
+  const moved = draft.date !== stored.date || draft.billingDate !== stored.billingDate;
+  const price = priceOn(sub, (!moved && charge?.billing_date) || dayOf(draft));
+  const canKeep = draft.kind === "regular" && price.kind === "fixed";
 
   function submit(): void {
     const { fields, error } = read(draft);
@@ -232,20 +275,20 @@ export function EditChargeSheet({ sub: given, record: opened }: { sub: Subscript
     }
     const none = { original_amount: null, original_currency: null, billing_date: null };
     const before = { ...none, keep_price: record.keep_price, ...read(stored).fields };
-    void form.save("update_charge", { charge_id: record.id, ...edited({ ...none, keep_price: draft.keepPrice, ...fields }, before, CHARGE_PARTS) }, [sub.id],
+    void form.save("update_charge", { charge_id: record.id, ...edited({ ...none, keep_price: canKeep ? draft.keepPrice : record.keep_price, ...fields }, before, CHARGE_PARTS) }, [sub.id],
       result => done(`${sub.name}: charge corrected`, result));
   }
 
   return (
     <Sheet title={`${sub.name}: correct charge`}>
-      <SaveForm form={form} submit={submit} label="Correct" again={cleared.length > 0 ? chargeAgain(record) : ""} extra={(
+      <SaveForm form={form} submit={submit} label="Correct" again={asksAgain(cleared, draft) ? chargeAgain(record) : ""} extra={(
         <button type="button" className="btn danger" disabled={!editable || form.saving !== "idle"}
           onClick={() => void form.save("remove_charges", { charge_ids: [record.id] }, [sub.id], result => done(`${sub.name}: charge removed`, result))}>
           Remove
         </button>
       )}>
         <ChargeFields draft={draft} onChange={patch} isNew={false} />
-        {draft.kind === "regular" && sub.price.kind === "fixed" && (
+        {canKeep && (
           <label className="tick">
             <input type="checkbox" checked={draft.keepPrice} onChange={event => patch({ keepPrice: event.target.checked })} />
             The price stays, although this charge differs

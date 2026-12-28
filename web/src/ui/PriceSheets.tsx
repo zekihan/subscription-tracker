@@ -73,7 +73,7 @@ export function EditPriceSheet({ sub: given, price: opened }: { sub: Subscriptio
   const sub = subIn(form.basis, given);
   const price = sub.prices.find(({ id }) => id === opened.id) ?? opened;
   const stored = { ...draftOf(price), amount: editableAmount(price.amount) };
-  const { draft, cleared, patch } = useDraft(stored, PRICE_MEANING);
+  const { draft, cleared, patch } = useDraft(() => stored, PRICE_MEANING);
 
   function submit(): void {
     const { fields, error } = readPrice(draft, read);

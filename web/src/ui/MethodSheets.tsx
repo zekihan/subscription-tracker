@@ -20,9 +20,9 @@ export function MethodSheet({ method, onAdded }: { method?: PaymentMethod; onAdd
   const form = useSave();
   const done = useDone();
   const stored = method && methodIn(form.basis, method);
-  const { draft: { name, digits, month, year }, patch } = useDraft({
+  const { draft: { name, digits, month, year }, patch } = useDraft(() => ({
     name: stored?.name ?? "", digits: stored?.last_digits ?? "", month: stored?.expires?.slice(5) ?? "", year: stored?.expires?.slice(0, 4) ?? "",
-  });
+  }));
   const thisYear = Number(snapshot.today.slice(0, 4));
   const years = [...new Set([...(year ? [Number(year)] : []), ...Array.from({ length: 16 }, (_, index) => thisYear + index)])].sort();
 

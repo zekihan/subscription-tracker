@@ -46,6 +46,9 @@ function DetailFields({ details, onChange }: { details: Details; onChange: (patc
         <select value={details.paidWith} onChange={event => onChange({ paidWith: event.target.value })}>
           <option value="">not set</option>
           {snapshot.payment_methods.map(method => <option key={method.id} value={method.id}>{method.label}</option>)}
+          {details.paidWith && !snapshot.payment_methods.some(({ id }) => id === details.paidWith) && (
+            <option value={details.paidWith}>removed, choose another one</option>
+          )}
         </select>
       </Field>
       <Field label="Account" hint="Your sign-in address or user name there. Never a password.">
@@ -181,7 +184,7 @@ export function EditSheet({ sub: given }: { sub: Subscription }): React.JSX.Elem
     name: sub.name, tags: sub.tags.join(", "), members: sub.members.join(", "), seats: String(sub.seats ?? ""), paidWith: sub.paid_with?.id ?? "",
     account: sub.account, notice: String(sub.notice_days ?? ""), statementNames: sub.statement_names.join("\n"), notes: sub.notes,
   };
-  const { draft: details, patch } = useDraft(stored);
+  const { draft: details, patch } = useDraft(() => stored);
   const { name } = details;
 
   function submit(): void {
@@ -209,7 +212,7 @@ export function EndSheet({ sub: given }: { sub: Subscription }): React.JSX.Eleme
   const done = useDone();
   const sub = subIn(form.basis, given);
   const stored = sub.status === "ending" || sub.status === "ended" ? sub.ends_on ?? "" : "";
-  const { draft: { on }, patch } = useDraft({ on: stored });
+  const { draft: { on }, patch } = useDraft(() => ({ on: stored }));
   const correcting = sub.ends_on !== null;
 
   function submit(): void {

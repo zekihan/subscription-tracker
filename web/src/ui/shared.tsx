@@ -127,22 +127,29 @@ export function useSave(isThere: (snapshot: Snapshot) => boolean = () => true): 
 
 /**
  * What a form shows: what is stored, except where the owner typed something
- * else. `cleared` has the amounts that lost their meaning, until they are typed
- * again.
+ * else. What is stored can depend on what was typed. `cleared` has the amounts
+ * that lost their meaning, until they are typed again. `fit` takes out what the
+ * owner couldn't have typed over what is stored now.
  */
-export function useDraft<T extends object>(stored: T, meaning: Meaning<T> = {}): {
+export function useDraft<T extends object>(
+  show: (typed: Partial<T>) => T, meaning: Meaning<T> = {}, fit: (typed: Partial<T>, stored: T) => Partial<T> = typed => typed,
+): {
   draft: T;
   cleared: (keyof T)[];
   patch: (change: Partial<T>) => void;
 } {
-  const [state, setState] = useState<Typed<T>>({ stored, typed: {}, cleared: [] });
+  const [state, setState] = useState<Typed<T>>(() => ({ stored: show({}), typed: {}, cleared: [] }));
+  const stored = show(state.typed);
   const now = follow(state, stored, meaning);
+  const typed = fit(now.typed, stored);
   return {
-    draft: { ...stored, ...now.typed },
+    draft: { ...stored, ...typed },
     cleared: now.cleared,
-    patch: change => setState({
-      stored, typed: differing({ ...now.typed, ...change }, stored), cleared: now.cleared.filter(field => !(field in change)),
-    }),
+    patch: change => {
+      const next = { ...typed, ...change };
+      const under = show(next);
+      setState({ stored: under, typed: differing(next, under), cleared: now.cleared.filter(field => !(field in change)) });
+    },
   };
 }
 
