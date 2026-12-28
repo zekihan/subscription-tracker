@@ -608,6 +608,9 @@ type Snapshot struct {
 	ToCheck        []ToCheck              `json:"to_check"`
 	Upcoming       []Upcoming             `json:"upcoming"`
 	History        HistoryOutput          `json:"history"`
+	// Revs has a short hash of every stored record by its ID, and of the
+	// prices of each subscription together.
+	Revs map[string]string `json:"revs"`
 }
 
 // SnapshotSubscription adds the charges that are still to come this month and
@@ -636,12 +639,18 @@ func (current *state) snapshot(ctx context.Context, zone string) (Snapshot, erro
 		return Snapshot{}, err
 	}
 
+	revs, err := current.revs()
+	if err != nil {
+		return Snapshot{}, err
+	}
+
 	snapshot := Snapshot{
 		Today: current.today, TimeZone: zone, GeneratedAt: exactly(current.now),
 		RatesFrom: current.ratesFrom(current.subs), Currencies: money.Currencies(),
 		Subscriptions:  make([]SnapshotSubscription, 0, len(current.subs)),
 		PaymentMethods: current.methodUses(), ToCheck: current.toCheck(),
 		Upcoming: current.upcoming(current.subs, rules.UpcomingDays), History: history,
+		Revs: revs,
 	}
 	until := (current.today.Month() + scheduledMonths).Last()
 

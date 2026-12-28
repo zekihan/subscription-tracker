@@ -7,6 +7,7 @@ import (
 )
 
 // seen is everything the app shows, without the history and what was removed.
+// The revs also cover what was removed.
 func (fixture *app) seen() string {
 	fixture.t.Helper()
 
@@ -16,6 +17,8 @@ func (fixture *app) seen() string {
 	}
 
 	snapshot.History = HistoryOutput{NextCursor: nil, Changes: nil}
+	snapshot.Revs = nil
+
 	for index := range snapshot.Subscriptions {
 		snapshot.Subscriptions[index].Removed = nil
 	}

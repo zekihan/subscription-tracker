@@ -129,9 +129,11 @@ func (srv *Server) export(w http.ResponseWriter, r *http.Request) {
 // opRequest is one change. Its type is the name of the MCP tool that does the
 // same, with the same input.
 type opRequest struct {
-	OpID  string          `json:"op_id"` //nolint:tagliatelle // Wire names are snake_case.
-	Type  string          `json:"type"`
-	Input json.RawMessage `json:"input"`
+	// Seen has the revs of the records that the change is based on.
+	Seen  map[string]string `json:"seen"`
+	OpID  string            `json:"op_id"` //nolint:tagliatelle // Wire names are snake_case.
+	Type  string            `json:"type"`
+	Input json.RawMessage   `json:"input"`
 }
 
 type opResponse struct {
@@ -171,7 +173,7 @@ func (srv *Server) ops(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := tracker.WithOp(
-		r.Context(), tracker.ActorPWA, request.OpID, request.Type, request.Input,
+		r.Context(), tracker.ActorPWA, request.OpID, request.Type, request.Input, request.Seen,
 	)
 
 	response := opResponse{Result: nil, Error: nil, Snapshot: nil, OK: true}

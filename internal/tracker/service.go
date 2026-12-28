@@ -52,6 +52,8 @@ func NewService(
 
 // Caller is who makes a request, and the ID it can be repeated with.
 type Caller struct {
+	// Seen has the revs of the records that the change is based on.
+	Seen  map[string]string
 	Actor string
 	OpID  string
 	// Request identifies what an op ID was used for.
@@ -65,15 +67,19 @@ type callerKey struct{}
 // WithActor names who makes the requests of a context.
 func WithActor(ctx context.Context, actor string) context.Context {
 	return context.WithValue(ctx, callerKey{}, Caller{
-		Actor: actor, OpID: "", Request: "", Input: "",
+		Actor: actor, OpID: "", Request: "", Input: "", Seen: nil,
 	})
 }
 
 // WithOp is WithActor for a request that can be repeated: with the same ID and
-// input it is applied once.
-func WithOp(ctx context.Context, actor, opID, op string, input []byte) context.Context {
+// input it is applied once. It is refused when one of the records in seen isn't
+// as it was any more.
+func WithOp(
+	ctx context.Context, actor, opID, op string, input []byte, seen map[string]string,
+) context.Context {
 	return context.WithValue(ctx, callerKey{}, Caller{
 		Actor: actor, OpID: opID, Request: digest(append([]byte(op+"\n"), input...)), Input: "",
+		Seen: seen,
 	})
 }
 
@@ -98,7 +104,7 @@ func digest(data []byte) string {
 func callerOf(ctx context.Context) Caller {
 	caller, ok := ctx.Value(callerKey{}).(Caller)
 	if !ok {
-		return Caller{Actor: ActorAgent, OpID: "", Request: "", Input: ""}
+		return Caller{Actor: ActorAgent, OpID: "", Request: "", Input: "", Seen: nil}
 	}
 
 	return caller
@@ -187,6 +193,11 @@ func attempt[Out any](
 		}
 
 		current, err := svc.load(ctx, tx)
+		if err != nil {
+			return err
+		}
+
+		err = current.unchangedSince(caller.Seen)
 		if err != nil {
 			return err
 		}

@@ -610,7 +610,14 @@ func TestRepeatedRequests(t *testing.T) {
 	fixture := newApp(t)
 	input := json.RawMessage(`{"name":"App","amount":"10","interval_unit":"month",
 		"first_charge_on":"2026-12-05"}`)
-	ctx := WithOp(t.Context(), ActorPWA, "01ARZ3NDEKTSV4RRFFQ69G5FAV", OpAddSubscription, input)
+	ctx := WithOp(
+		t.Context(),
+		ActorPWA,
+		"01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		OpAddSubscription,
+		input,
+		nil,
+	)
 
 	for range 2 {
 		output, err := fixture.Writes()[OpAddSubscription](ctx, input)
@@ -629,6 +636,7 @@ func TestRepeatedRequests(t *testing.T) {
 		"01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		OpAddSubscription,
 		[]byte(`{}`),
+		nil,
 	)
 
 	_, err := fixture.Writes()[OpAddSubscription](other, input)
@@ -638,7 +646,7 @@ func TestRepeatedRequests(t *testing.T) {
 		t.Errorf("an op ID for another change: %v", err)
 	}
 
-	bad := WithOp(t.Context(), ActorPWA, "x", OpAddSubscription, input)
+	bad := WithOp(t.Context(), ActorPWA, "x", OpAddSubscription, input, nil)
 
 	_, err = fixture.Writes()[OpAddSubscription](bad, input)
 	if err == nil {

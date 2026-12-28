@@ -166,6 +166,13 @@ func TestAPI(t *testing.T) {
 		`{"op_id":"01ARZ3NDEKTSV4RRFFQ69G5FAW","type":"add_subscription","input":{"name":""}}`,
 		signedIn()), http.StatusOK, `"ok":false`, `"code":"invalid"`, `"snapshot":{`)
 
+	fix.expect(fix.request(
+		http.MethodPost,
+		"/api/ops",
+		`{"op_id":"01ARZ3NDEKTSV4RRFFQ69G5FAX","type":"add_subscription","input":{},"seen":{"x":"y"}}`,
+		signedIn(),
+	), http.StatusOK, `"ok":false`, `"code":"changed"`, `"revs":{"`)
+
 	for _, body := range []string{
 		"{", `{}`, `{"op_id":"x","type":"get_overview","input":{}}`, addition + addition,
 		`{"op_id":"x","type":"undo","input":{},"more":1}`,

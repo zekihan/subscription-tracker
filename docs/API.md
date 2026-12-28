@@ -17,7 +17,7 @@ TypeScript (`web/src/types.ts`) must match this file. The rules are in
   unit. A `cost` is always in TRY, and `null` when its exchange rate isn't known yet.
 - An error is `{"error": {"code", "message"}}`, with the codes `invalid` (400),
   `unauthenticated` (401), `forbidden` (403), `not_found` (404), `conflict` (409) and
-  `internal` (500).
+  `internal` (500). `/api/ops` also has `changed`.
 - What is wrong with an entry of a list is named by its place, counted from 0, such as
   `charges[3].date: must not be in the future` or `tags[1]: must have 1 to 100 characters`.
   The message has one line for each problem, up to ten, and then `and 2 more`. Such a
@@ -169,8 +169,14 @@ interface Snapshot {
   to_check: ToCheck[];
   upcoming: Upcoming[];
   history: { changes: HistoryEntry[]; next_cursor: string | null };  // the newest page
+  revs: { [name: string]: string }; // what each record is like, below
 }
 ```
+
+`revs` has a short hash of every stored subscription, price, charge record and payment
+method by its ID, also of removed charges. It changes when the record does. That of a
+subscription covers its own fields and end dates only. Its prices have one together under
+`<id>/prices`, and its charges under `<id>/charges`, which also change when one is added.
 
 `Agent` is a client whose ID ends in neither `-mcp` (Claude) nor `-chatgpt` (ChatGPT).
 
@@ -193,7 +199,7 @@ interface Snapshot {
 Needs `Content-Type: application/json` and `X-Subscription-Tracker-Request: 1`.
 
 ```ts
-interface Op { op_id: string; type: string; input: object }
+interface Op { op_id: string; type: string; input: object; seen?: { [name: string]: string } }
 interface OpResponse {
   ok: boolean;
   result: object | null;
@@ -206,6 +212,10 @@ interface OpResponse {
   of the tool.
 - `op_id` is a ULID. A repeated one with the same content gets the first result again and
   changes nothing. With other content it is a `conflict`.
+- `seen` has the `revs` that the change is based on, as the PWA saw them. If one differs
+  or its record is gone, nothing is saved and the error is `changed`. This is decided in
+  the transaction of the change. Without `seen` nothing is compared. The tools have no such
+  parameter.
 - A change that is refused answers 200 with `ok: false`, and the new snapshot. It isn't
   remembered, so the same `op_id` can be tried again.
 

@@ -17,6 +17,7 @@ const (
 	CodeInvalid  = "invalid"
 	CodeNotFound = "not_found"
 	CodeConflict = "conflict"
+	CodeChanged  = "changed"
 )
 
 // Error is a refused request.
