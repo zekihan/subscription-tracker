@@ -117,7 +117,7 @@ func TestUpdateFetchesOnlyWhatIsMissing(t *testing.T) {
 
 	needs := Needs{}
 	needs.Add("TRY", day("2020-01-01"))
-	needs.Add("EUR", day("2025-10-01"))
+	needs.Add("EUR", day("2010-10-01"))
 	needs.Add("EUR", day("2025-11-01"))
 
 	err := fetcher.Update(t.Context(), needs)
@@ -125,7 +125,7 @@ func TestUpdateFetchesOnlyWhatIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Two requests for the euro, a year at a time, and one for the dollar.
+	// Two requests for the euro, ten years at a time, and one for the dollar.
 	if len(answers.requests) != 3 {
 		t.Fatalf("requests: %v", answers.requests)
 	}
@@ -144,7 +144,7 @@ func TestUpdateFetchesOnlyWhatIsMissing(t *testing.T) {
 	}
 
 	// Today's rate isn't there yet, so today is asked for again.
-	want := store.RateRange{Currency: "EUR", First: day("2025-09-24"), Last: day("2026-12-27")}
+	want := store.RateRange{Currency: "EUR", First: day("2010-09-24"), Last: day("2026-12-27")}
 	if got := ranges(t, st)["EUR"]; got != want {
 		t.Errorf("range = %+v, want %+v", got, want)
 	}
@@ -340,14 +340,15 @@ func TestIncompleteAnswers(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		name, first, last string // The days without a rate.
-		complete          bool
+		name, from  string
+		first, last string // The days without a rate.
+		complete    bool
 	}{
-		{"a week without rates", "2026-05-03", "2026-05-09", true},
-		{"eight days", "2026-05-03", "2026-05-10", false},
-		{"across two requests", "2025-12-20", "2026-01-05", false},
-		{"no rates in the beginning", "2020-01-01", "2024-12-31", false},
-		{"only before they are needed", "2020-01-01", "2024-05-31", true},
+		{"a week without rates", "2024-06-01", "2026-05-03", "2026-05-09", true},
+		{"eight days", "2024-06-01", "2026-05-03", "2026-05-10", false},
+		{"across two requests", "2010-01-01", "2016-12-20", "2017-01-05", false},
+		{"no rates in the beginning", "2024-06-01", "2020-01-01", "2024-12-31", false},
+		{"only before they are needed", "2024-06-01", "2020-01-01", "2024-05-31", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -360,7 +361,7 @@ func TestIncompleteAnswers(t *testing.T) {
 				},
 			}
 			fetcher, st := setup(t, answers, &now)
-			needs := Needs{"EUR": day("2024-06-01")}
+			needs := Needs{"EUR": day(test.from)}
 
 			err := fetcher.Update(t.Context(), needs)
 			if (err == nil) != test.complete {

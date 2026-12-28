@@ -34,7 +34,7 @@ const (
 	updateEvery    = 6 * time.Hour
 	retryAfter     = 10 * time.Minute
 	maxResponse    = 4 << 20
-	daysPerRequest = 365
+	daysPerRequest = 3650
 	// A day without a rate uses one from the week before it.
 	margin = store.RateAge
 	// What the service has no rates for is asked for again after this time.
@@ -222,7 +222,7 @@ func (fetcher *Fetcher) Update(ctx context.Context, needs Needs) error {
 	return errors.Join(failed...)
 }
 
-// extend fetches what is missing after and before a known range, a year at a
+// extend fetches what is missing after and before a known range, ten years at a
 // time.
 func (fetcher *Fetcher) extend(
 	ctx context.Context,
