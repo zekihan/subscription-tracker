@@ -1,7 +1,7 @@
 """Section 5 of docs/DESIGN.md as code, to check its rules and figures.
 
-Not production code: it has no storage, no input checks and one exchange rate for every
-day. Amounts are integers in the currency's smallest unit.
+Not production code: it has no storage and no input checks, and check.py uses one
+exchange rate for every day. Amounts are integers in the currency's smallest unit.
 """
 
 from __future__ import annotations
@@ -32,10 +32,17 @@ def round_half_up(value: Fraction) -> int:
     return (2 * value.numerator + value.denominator) // (2 * value.denominator)
 
 
-def exact(amount: int, source: str, target: str, _on: date | None = None) -> Fraction:
+def rate(currency: str, _on: date | None) -> Fraction:
+    """TRY per whole unit on a day, or the latest rate without one. compare.py varies it."""
+    return RATES[currency]
+
+
+def exact(amount: int, source: str, target: str, on: date | None = None) -> Fraction:
     """An amount in smallest units of source, in smallest units of target."""
     whole = (
-        Fraction(amount, 10 ** DECIMALS.get(source, 2)) * RATES[source] / RATES[target]
+        Fraction(amount, 10 ** DECIMALS.get(source, 2))
+        * rate(source, on)
+        / rate(target, on)
     )
     return whole * 10 ** DECIMALS.get(target, 2)
 
@@ -160,7 +167,9 @@ class Charge:
         value = (
             self.line.amount
             if self.line
-            else round_half_up(exact(self.receipt.amount, self.receipt.currency, HOME))
+            else round_half_up(
+                exact(self.receipt.amount, self.receipt.currency, HOME, self.receipt.on)
+            )
         )
         return -value if self.kind == "refund" else value
 
@@ -177,7 +186,7 @@ class Charge:
         for amount, known in self.known():
             if known == currency:
                 return Fraction(amount)
-        return exact(abs(self.cost()), HOME, currency)
+        return exact(abs(self.cost()), HOME, currency, self.on)
 
 
 @dataclass
@@ -431,7 +440,7 @@ class Subscription:
 
         The last value of a row says that nothing was due any more: the plan had ended at a fixed price.
         """
-        until = around + day(400)
+        until = around + day(1000)
         prices = [p for p in self.ordered() if self.applies(p)] or self.ordered()[:1]
         rows, k = [(on, p, False) for on, p in self.billing_dates(until)], -1
         while (on := prices[0].at(k)) >= around - day(1000):
@@ -477,7 +486,7 @@ class Subscription:
                 rows.append(
                     (
                         on,
-                        round_half_up(exact(price.amount, price.currency, HOME)),
+                        round_half_up(exact(price.amount, price.currency, HOME, on)),
                         "assumed",
                     )
                 )
@@ -608,7 +617,7 @@ def difference(r: Record, x: Record) -> Fraction | None:
         return Fraction(0) if x.original[0] == r.amount else None
     if r.currency == HOME:
         return Fraction(0) if x.amount == r.amount else None
-    want = exact(r.amount, r.currency, HOME)
+    want = exact(r.amount, r.currency, HOME, r.on)
     return (
         abs(x.amount - want) / want
         if want
@@ -747,6 +756,12 @@ def remove(*records: Record) -> None:
         r.removed, r.removed_at = True, tick()
 
 
+def same_price(a: Price, b: Price) -> bool:
+    return (a.kind, a.amount, a.currency, a.unit, a.count, a.day or a.first.day) == (
+        (b.kind, b.amount, b.currency, b.unit, b.count, b.day or b.first.day)
+    )
+
+
 def change_price(sub: Subscription, start: date, move: bool = False, **new) -> str:
     """Keep the billing day unless the interval changes or the day itself moves."""
     prices = sub.ordered()
@@ -767,6 +782,9 @@ def change_price(sub: Subscription, start: date, move: bool = False, **new) -> s
         resumes=bool(same and same[0].resumes),
         **new,
     )
+    there = same or ([base] if keeps and base.first <= first else [])
+    if there and same_price(there[0], price):  # said again
+        return "unchanged"
     sub.prices = [p for p in prices if p.first != first] + [price]
     return "changed"
 
