@@ -126,7 +126,7 @@ class Trace:
 
     def record(self):
         rng, records = self.rng, self.sub.records
-        amount = rng.choice([10000, 10000, 10400, rng.randint(5000, 20000)])
+        amount = rng.choice([10000, 10000, 10400, 0, rng.randint(5000, 20000)])
         currency = rng.choice([self.sub.prices[-1].currency] * 5 + ["USD", "TRY"])
         kind = rng.choice(KINDS)
         near = [r for r in records if r.source == "receipt"]

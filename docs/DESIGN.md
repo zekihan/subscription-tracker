@@ -311,7 +311,7 @@ The list is worked out from the data, so a line disappears when its cause does.
 | --- | --- | --- |
 | A waiting charge | As soon as it waits | The owner answers, or a new entry or exchange rate clears it up |
 | A missing bill, also of an ended plan | From 10 days to a year after its billing date | The amount is recorded, or 0 if there was no bill |
-| A charge that differs from a fixed price | For the latest regular charge at the current price. Any difference counts in the price's own currency, on the receipt or else on the statement, and more than 10% when only another currency is known | The price or the charge is corrected, or the owner keeps the price |
+| A charge that differs from a fixed price | For the latest regular charge at the current price. Any difference counts in the price's own currency, on the receipt or else on the statement, and more than 10% when only another currency is known. An amount of 0 says that nothing was charged, so it is passed over | The price or the charge is corrected, or the owner keeps the price |
 | A card about to expire | From 60 days before its last day, while a current subscription is paid with it | The expiry date is updated, or the subscriptions are moved |
 
 ### Currencies

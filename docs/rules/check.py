@@ -958,6 +958,11 @@ eq("the new price is paid early", to_check([s], D(2026, 11, 28)), [])
 n = fresh()
 record(n[0], receipt(D(2026, 12, 5), 11990, "TRY"))
 eq("differs", to_check(n, today), [("Spotify", "differs", "2026-12-05")])
+z = copy.deepcopy(n)
+z[0].records[0].amount = 0
+eq("a free month is no difference", to_check(z, today), [])
+record(z[0], receipt(D(2026, 11, 5), 11990, "TRY"))
+eq("and hides no earlier one", to_check(z, today), [("Spotify", "differs", "2026-11-05")])
 k = copy.deepcopy(n)
 k[0].records[0].keep_price = True
 eq("price kept", to_check(k, today), [])

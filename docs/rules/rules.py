@@ -908,6 +908,7 @@ def to_check(subs, today: date, methods=None):
             for c in sub.charges()
             if sub.billing_date(c)
             and price.first <= sub.billing_date(c) < sub.until(price)
+            and any(r.amount for r in c.records())  # 0: nothing was charged
         ]
         for on, c in sorted(mine, key=lambda r: r[0])[-1:]:
             got = c.amount_in(price.currency)

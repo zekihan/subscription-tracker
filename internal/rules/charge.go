@@ -125,6 +125,11 @@ func (charge *Charge) Decided() bool {
 	return slices.ContainsFunc(charge.Records(), func(r *Record) bool { return r.Accepted })
 }
 
+// nothing reports that nothing was charged, as in a free month.
+func (charge *Charge) nothing() bool {
+	return !slices.ContainsFunc(charge.Records(), func(r *Record) bool { return r.Amount != 0 })
+}
+
 func (charge *Charge) dates() []date.Date {
 	if charge.Receipt == nil {
 		return nil

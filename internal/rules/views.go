@@ -145,7 +145,8 @@ type Difference struct {
 }
 
 // Differs returns the latest regular charge at the current fixed price when it
-// differs from the price, or nil.
+// differs from the price, or nil. A charge of 0 is passed over: it says that
+// nothing was charged.
 func (sub *Subscription) Differs(today date.Date) *Difference {
 	price := sub.CurrentPrice(today)
 	if sub.Ended(today) || price.Kind != Fixed {
@@ -158,7 +159,7 @@ func (sub *Subscription) Differs(today date.Date) *Difference {
 
 	for _, charge := range sub.Counted() {
 		on := sub.BillingDate(charge)
-		if on == nil || *on < price.First || *on >= until {
+		if on == nil || *on < price.First || *on >= until || charge.nothing() {
 			continue
 		}
 
