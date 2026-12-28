@@ -95,6 +95,8 @@ export function NoBill({ sub, date }: { sub: Subscription; date: string }): Reac
     <Quick
       type="record_charges" label="No bill" done={`${sub.name}: no bill`}
       input={{ id: sub.id, charges: [{ date, billing_date: date, amount: "0", currency: sub.price.currency }] }}
+      next={({ results }) => results?.[0]?.result === "removed before"
+        ? { type: "decide_charge", input: { charge_id: results[0].charge_ids[0], answer: "add" } } : undefined}
     />
   );
 }

@@ -145,6 +145,30 @@ test("a slow load never replaces the answer of a later change", async t => {
   assert.deepEqual(await stored(), later);
 });
 
+test("loads again when a load that began later was answered before a change", async t => {
+  let changed = false;
+  let answer = (): void => undefined;
+  answers(t, url => {
+    if (!url.endsWith("/api/ops")) return Response.json(changed ? later : first);
+    return new Promise(resolve => {
+      answer = () => {
+        changed = true;
+        resolve(Response.json(response(later)));
+      };
+    });
+  });
+  const store = new Store();
+  await store.startup();
+  const change = store.change(newOp("add_subscription", { name: "Music" }));
+  await store.refresh();
+  answer();
+  await change;
+  for (let wait = 0; store.getState().snapshot?.generated_at !== later.generated_at && wait < 100; wait += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.deepEqual(store.getState().snapshot, later);
+});
+
 test("an answer that arrives after a sign-out is neither shown nor stored", async t => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });

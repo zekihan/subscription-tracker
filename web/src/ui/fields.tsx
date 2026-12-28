@@ -115,9 +115,13 @@ export function IntervalField({ draft, onChange }: { draft: PriceDraft; onChange
 }
 
 /** Only a date at the end of a short month leaves open on which day the plan bills. */
+function hasBillingDay({ first, unit }: PriceDraft): boolean {
+  return isLastOfMonth(first) && !first.endsWith("-31") && (unit === "month" || unit === "year");
+}
+
 export function BillingDayField({ draft, onChange }: { draft: PriceDraft; onChange: (patch: Partial<PriceDraft>) => void }): React.JSX.Element | null {
+  if (!hasBillingDay(draft)) return null;
   const day = Number(draft.first.slice(8));
-  if (!isLastOfMonth(draft.first) || day === 31 || (draft.unit !== "month" && draft.unit !== "year")) return null;
   return (
     <Field label="Bills on day" hint="In longer months, this day is used.">
       <select value={draft.billingDay || String(day)} onChange={event => onChange({ billingDay: event.target.value })}>
@@ -150,9 +154,7 @@ export function readPrice(
   return { fields, error: "" };
 }
 
-/** The billing day to send with a first charge date, if it isn't that day. */
+/** The billing day to send with a first charge date, when that date leaves it open. */
 export function billingDayOf(draft: PriceDraft): Record<string, number> {
-  const day = Number(draft.billingDay);
-  const monthly = draft.unit === "month" || draft.unit === "year";
-  return monthly && isLastOfMonth(draft.first) && day > Number(draft.first.slice(8)) ? { billing_day: day } : {};
+  return hasBillingDay(draft) ? { billing_day: Number(draft.billingDay) || Number(draft.first.slice(8)) } : {};
 }

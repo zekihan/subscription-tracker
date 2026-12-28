@@ -3,7 +3,7 @@ import type React from "react";
 import type { ReactElement, ReactNode } from "react";
 import { getStore, newOp } from "../data/index.ts";
 import type { Op, StoreState } from "../data/index.ts";
-import type { OpResult, Snapshot } from "../types.ts";
+import type { OpResponse, OpResult, Snapshot } from "../types.ts";
 
 /** What every screen shows and whether changes can be saved now. */
 export interface AppData {
@@ -160,12 +160,20 @@ export function SaveForm({ form, submit, label = "Save", children, extra }: {
   );
 }
 
+/** Says what happened to a change, with an Undo. */
+export function report({ ok, result, error }: Pick<OpResponse, "ok" | "result" | "error">, done: string): void {
+  const store = getStore();
+  if (!ok || !result) store.pushToast(sentence(error?.message ?? "It could not be saved"));
+  else if (result.changed) store.pushToast(done, result.change_id ?? undefined);
+  else store.pushToast("It was like that already.");
+}
+
 /** Closes the sheet and says what happened, with an Undo. */
 export function useDone(): (message: string, result: OpResult) => void {
   const { close } = useApp();
   return (message, result) => {
     close();
-    getStore().pushToast(result.changed ? message : "It was like that already.", result.changed ? result.change_id ?? undefined : undefined);
+    report({ ok: true, result, error: null }, message);
   };
 }
 
@@ -198,7 +206,7 @@ export function Choice<T extends string>({ label, value, options, onChange }: {
   );
 }
 
-/** Names typed with commas between them. */
-export function splitNames(text: string): string[] {
-  return text.split(",").map(name => name.trim()).filter(Boolean);
+/** Names typed with commas, or something else, between them. */
+export function splitNames(text: string, separator = ","): string[] {
+  return text.split(separator).map(name => name.trim()).filter(Boolean);
 }

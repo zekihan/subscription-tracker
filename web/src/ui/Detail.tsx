@@ -23,7 +23,7 @@ function leadText(sub: Subscription, today: string): string {
     case "ending": return `Per month until it ends on ${nearDate(sub.ends_on ?? "", today)}${next}`;
     case "paused": return `Paused${next}`;
     case "trial": return `Per month after the free trial${next}`;
-    default: return `Per month${next}`;
+    default: return sub.ends_on ? `Per month, with a pause from ${nearDate(sub.ends_on, today)}${next}` : `Per month${next}`;
   }
 }
 

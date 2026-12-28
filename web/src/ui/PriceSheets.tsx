@@ -29,9 +29,8 @@ export function ChangePriceSheet({ sub, from, amount }: { sub: Subscription; fro
       form.setError(error || "Enter the date.");
       return;
     }
-    const interval = draft.unit !== sub.price.interval_unit || Number(draft.count) !== sub.price.interval_count;
     void form.save("change_price", {
-      id: sub.id, ...fields, [moves ? "first_charge_on" : "from"]: draft.first, ...(moves || interval ? billingDayOf(draft) : {}),
+      id: sub.id, ...fields, [moves ? "first_charge_on" : "from"]: draft.first, ...(moves ? billingDayOf(draft) : {}),
     }, result => done(`${sub.name}: price changed`, result));
   }
 

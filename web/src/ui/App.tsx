@@ -12,7 +12,7 @@ import { PaymentMethods } from "./MethodSheets.tsx";
 import { RetrySheet } from "./RetrySheet.tsx";
 import { goBack, navigate, useRoute } from "./route.ts";
 import type { Route } from "./route.ts";
-import { AppContext, sentence, useApp } from "./shared.tsx";
+import { AppContext, report, useApp } from "./shared.tsx";
 import { AddSheet, EditSheet } from "./SubscriptionSheets.tsx";
 import { History, Settings } from "./Settings.tsx";
 
@@ -157,7 +157,7 @@ function Toasts(): React.JSX.Element {
     store.dismissToast(toast.id);
     const op = newOp("undo", { change_id: toast.undo });
     store.change(op).then(response => {
-      store.pushToast(response.ok ? "Undone" : sentence(response.error?.message ?? "It could not be undone"));
+      report(response, "Undone");
     }).catch(() => open(<RetrySheet op={op} done="Undone" />));
   }
 

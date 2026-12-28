@@ -192,7 +192,7 @@ export interface OpResult {
   similar?: Subscription[];
   ends_on?: string;
   still_charged?: Coming[];
-  results?: { result: string; waiting: Waiting | null }[];
+  results?: { result: string; charge_ids: string[]; waiting: Waiting | null }[];
   now_waiting?: Charge[];
   payment_method?: PaymentMethod;
 }

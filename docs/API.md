@@ -43,7 +43,7 @@ interface Price {
   interval_unit: "day" | "week" | "month" | "year";
   interval_count: number;
   every: string;                    // "monthly", "every 2 years"
-  billing_day: number | null;       // only when it isn't the day of first_charge_on
+  billing_day: number | null;       // null for a daily or weekly price
   starts_period: boolean;           // the first one, or the first after a pause
   applies: boolean;                 // false: another price or an end left it no billing date
 }

@@ -142,7 +142,12 @@ export class Store {
 
   /** Shows an answer of the server and stores it, unless the session ended meanwhile. */
   private async show(snapshot: Snapshot, number: number): Promise<void> {
-    if (this.state.signedOut || number < this.shown) return;
+    if (this.state.signedOut) return;
+    if (number < this.shown) {
+      // The later answer can still be from before this one.
+      void this.refresh();
+      return;
+    }
     let local: LocalState | null = null;
     try {
       local = await writeLocal(await this.db(), snapshot, this.generation);
@@ -151,7 +156,11 @@ export class Store {
       this.resetDb();
       if (!await this.readStored()) return;
     }
-    if (this.state.signedOut || number < this.shown || (local && !this.accept(local))) return;
+    if (this.state.signedOut || (local && !this.accept(local))) return;
+    if (number < this.shown) {
+      void this.refresh();
+      return;
+    }
     this.shown = number;
     this.setState({ snapshot });
   }

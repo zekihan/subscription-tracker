@@ -51,8 +51,8 @@ function DetailFields({ details, onChange }: { details: Details; onChange: (patc
       <Field label="Account" hint="Your sign-in address or user name there. Never a password.">
         <input value={details.account} maxLength={200} autoCapitalize="none" autoComplete="off" onChange={event => onChange({ account: event.target.value })} />
       </Field>
-      <Field label="Names on receipts and statements" hint="With commas between them, such as AWS EMEA.">
-        <input value={details.statementNames} onChange={event => onChange({ statementNames: event.target.value })} />
+      <Field label="Names on receipts and statements" hint="One on each line, such as AWS EMEA.">
+        <textarea rows={2} value={details.statementNames} onChange={event => onChange({ statementNames: event.target.value })} />
       </Field>
       <Field label="Notes">
         <textarea value={details.notes} maxLength={2000} onChange={event => onChange({ notes: event.target.value })} />
@@ -65,7 +65,7 @@ function DetailFields({ details, onChange }: { details: Details; onChange: (patc
 function readDetails(details: Details): { fields: Record<string, unknown>; error: string } {
   const number = (text: string) => (text.trim() ? Number(text) : null);
   const fields = {
-    tags: splitNames(details.tags), members: splitNames(details.members), statement_names: splitNames(details.statementNames),
+    tags: splitNames(details.tags), members: splitNames(details.members), statement_names: splitNames(details.statementNames, "\n"),
     seats: number(details.seats), notice_days: number(details.notice), paid_with: details.paidWith || null,
     account: details.account, notes: details.notes,
   };
@@ -177,10 +177,11 @@ export function EditSheet({ sub }: { sub: Subscription }): React.JSX.Element {
   const form = useSave();
   const done = useDone();
   const [name, setName] = useState(sub.name);
-  const [details, setDetails] = useState<Details>({
+  const [stored] = useState<Details>({
     tags: sub.tags.join(", "), members: sub.members.join(", "), seats: String(sub.seats ?? ""), paidWith: sub.paid_with?.id ?? "",
-    account: sub.account, notice: String(sub.notice_days ?? ""), statementNames: sub.statement_names.join(", "), notes: sub.notes,
+    account: sub.account, notice: String(sub.notice_days ?? ""), statementNames: sub.statement_names.join("\n"), notes: sub.notes,
   });
+  const [details, setDetails] = useState(stored);
 
   function submit(): void {
     const { fields, error } = readDetails(details);
@@ -188,7 +189,10 @@ export function EditSheet({ sub }: { sub: Subscription }): React.JSX.Element {
       form.setError(error || "Enter a name.");
       return;
     }
-    void form.save("update_subscription", { id: sub.id, name, ...fields }, result => done(`${name.trim()} saved`, result));
+    // Only what was edited, so that nothing else that is stored is written again.
+    const before = readDetails(stored).fields;
+    const edited = Object.fromEntries(Object.entries(fields).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
+    void form.save("update_subscription", { id: sub.id, ...(name === sub.name ? {} : { name }), ...edited }, result => done(`${name.trim()} saved`, result));
   }
 
   return (
@@ -239,7 +243,9 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
   const form = useSave();
   const done = useDone();
   const read = useAmountReader();
-  const ahead = sub.ends_on !== null && sub.ends_on >= snapshot.today;
+  // A paused plan has no end date ahead, only the one that began the pause.
+  const ended = sub.ends_on ?? sub.end_dates.filter(end => end <= snapshot.today).at(-1) ?? snapshot.today;
+  const ahead = ended >= snapshot.today;
   const [never, setNever] = useState(false);
   const [draft, setDraft] = useState<PriceDraft>({ ...draftOf(sub.price), first: snapshot.today, billingDay: "" });
   const patch = (change: Partial<PriceDraft>) => setDraft({ ...draft, ...change });
@@ -247,7 +253,7 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
 
   function submit(): void {
     if (simple) {
-      void form.save("resume_subscription", { id: sub.id, ...(ahead ? {} : { first_charge_on: sub.ends_on }) },
+      void form.save("resume_subscription", { id: sub.id, ...(ahead ? {} : { first_charge_on: ended }) },
         result => done(`${sub.name} goes on`, result));
       return;
     }
@@ -270,7 +276,7 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
           <p>It goes on as if it had not been cancelled.</p>
         ) : (
           <>
-            <p>It ended on {longDate(sub.ends_on ?? "", snapshot.today)}. The time until it starts again has no charges.</p>
+            <p>It ended on {longDate(ended, snapshot.today)}. The time until it starts again has no charges.</p>
             <label className="tick">
               <input type="checkbox" checked={never} onChange={event => setNever(event.target.checked)} /> It never stopped
             </label>

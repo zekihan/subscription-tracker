@@ -180,3 +180,53 @@ test("exports everything and opens pages by their address", async ({ page, signI
   await page.goto("/costs");
   await expect(page.getByTestId("month")).toContainText("Total₺1.146,80");
 });
+
+test("resumes a paused plan that never stopped", async ({ page, signIn }) => {
+  await signIn();
+  const { subscription } = await change(page, "add_subscription", {
+    name: "Gym", amount: "500", interval_unit: "month", first_charge_on: "2026-08-05", ends_on: "2026-10-05",
+  });
+  await change(page, "resume_subscription", { id: subscription!.id, first_charge_on: "2027-03-05" });
+  await page.goto(`/subscriptions/${subscription!.id}`);
+  await page.getByRole("button", { name: "Resume" }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText("It ended on 5 October.");
+  await sheet.getByLabel("It never stopped").check();
+  await sheet.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByTestId("charges").getByRole("listitem")).toHaveCount(5);
+});
+
+test("edits only what was changed", async ({ page, signIn }) => {
+  await signIn();
+  const { subscription } = await change(page, "add_subscription", {
+    name: "Plan", amount: "10", interval_unit: "month", first_charge_on: "2026-02-28", billing_day: 31,
+    statement_names: ["EXAMPLE, INC"], tags: ["homelab"],
+  });
+  await page.goto(`/subscriptions/${subscription!.id}`);
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Notes").fill("Yearly is cheaper");
+  await page.getByLabel("Names on receipts").fill("EXAMPLE, INC\nPLAN");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Yearly is cheaper")).toBeVisible();
+  await page.getByRole("button", { name: /^Since 28 February/ }).click();
+  await page.getByLabel("Bills on day").selectOption("28");
+  await page.getByRole("button", { name: "Correct" }).click();
+  await expect(page.getByTestId("charges").getByRole("listitem").first()).toContainText("28 December");
+  expect((await snapshot(page)).subscriptions[0]).toMatchObject({
+    statement_names: ["EXAMPLE, INC", "PLAN"], tags: ["homelab"], price: { billing_day: 28 },
+  });
+});
+
+test("says no bill again after it was undone", async ({ page, signIn }) => {
+  await signIn();
+  await change(page, "add_subscription", {
+    name: "Water", kind: "variable", currency: "TRY", interval_unit: "month", first_charge_on: "2026-11-20",
+  });
+  await page.reload();
+  const list = page.getByTestId("to-check");
+  await list.getByRole("button", { name: "No bill" }).click();
+  await expect(list).toHaveCount(0);
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  await list.getByRole("button", { name: "No bill" }).click();
+  await expect(list).toHaveCount(0);
+});
