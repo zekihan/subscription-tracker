@@ -584,3 +584,28 @@ test("a trial with a paid month before its end can be resumed", async ({ page, s
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
   expect((await snapshot(page)).subscriptions.find(sub => sub.id === id)).toMatchObject({ status: "trial", ends_on: null });
 });
+
+test("moving asks again when the chosen card was removed", async ({ page, signIn }) => {
+  await signIn();
+  const ids = await addExample(page);
+  const added = await change(page, "save_payment_method", { name: "Chosen" });
+  await change(page, "save_payment_method", { name: "Another" });
+  await page.goto("/payment-methods");
+  const dialog = page.getByRole("dialog");
+  const move = dialog.getByRole("button", { name: "Move", exact: true });
+  await page.getByRole("button", { name: "Move subscriptions" }).click();
+  const target = dialog.getByLabel("Move them to");
+  await target.selectOption("Chosen");
+  await change(page, "remove_payment_method", { id: added.payment_method!.id });
+  await move.click();
+  await expect(dialog.getByRole("alert")).toContainText("The chosen one was removed. Choose where to move them.");
+  await expect(target).toHaveValue("");
+  await move.click();
+  await expect(target).toHaveValue("");
+  const spotify = async () => (await snapshot(page)).subscriptions.find(sub => sub.id === ids.Spotify)!.paid_with?.name;
+  expect(await spotify()).toBe("Main card");
+  await target.selectOption("Another");
+  await move.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await spotify()).toBe("Another");
+});

@@ -632,6 +632,9 @@ rules run only on the server. The exact shapes of `/api` and the tools go into
     form says what the price or charge is now.
   - A change that doesn't say what it is based on is refused with the advice to reload the
     app. That is a page from before an update. New subscriptions and payment methods, and
+  - What the form shows then is something that could have been filled in. A statement line
+    is in TRY, nothing hidden is required, and a choice that was removed, such as a card,
+    has to be made again.
     undoing, need no mark.
 - **Who made a change.** `go-commons` checks which connector a token belongs to but
   doesn't pass it on. Its identity gets a field for it.
