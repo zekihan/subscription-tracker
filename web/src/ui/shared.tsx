@@ -168,7 +168,7 @@ export function SaveForm({ form, submit, label = "Save", children, extra }: {
 export function report({ ok, result, error }: Pick<OpResponse, "ok" | "result" | "error">, done: string): void {
   const store = getStore();
   if (!ok || !result) store.pushToast(sentence(error?.message ?? "It could not be saved"));
-  else if (result.changed) store.pushToast(done, result.change_id ?? undefined);
+  else if (result.changed) store.pushToast(result.note ? `${done}. ${result.note}` : done, result.change_id ?? undefined);
   else store.pushToast("It was like that already.");
 }
 

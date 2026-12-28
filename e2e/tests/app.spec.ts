@@ -311,3 +311,36 @@ test("names what is due without a known amount, and draws a month below zero", a
   expect(bar!.height).toBeGreaterThan(10);
   expect(Math.abs(bar!.y - zero!.y)).toBeLessThan(2);
 });
+
+test("the price form follows the chosen day and says what became of the old one", async ({ page, signIn }) => {
+  await signIn();
+  const { subscription } = await change(page, "add_subscription", {
+    name: "Plan", amount: "100", interval_unit: "month", first_charge_on: "2026-01-05",
+  });
+  const id = subscription!.id;
+  await change(page, "change_price", { id, from: "2027-01-05", interval_unit: "year", amount: "1000" });
+  await page.goto(`/subscriptions/${id}`);
+  await page.getByRole("button", { name: "Change price" }).click();
+  const sheet = page.getByRole("dialog");
+  const chosen = (name: string) => sheet.getByRole("button", { name, exact: true });
+  await expect(sheet.getByLabel("From", { exact: true })).toHaveValue("2027-01-05");
+  await expect(chosen("Yearly")).toHaveAttribute("aria-pressed", "true");
+  await expect(sheet).toContainText("From 5 January on ₺1.000,00 yearly");
+  await sheet.getByLabel("From", { exact: true }).fill("2026-12-05");
+  await expect(chosen("Monthly")).toHaveAttribute("aria-pressed", "true");
+  await sheet.getByLabel("From", { exact: true }).fill("2027-01-05");
+  await chosen("Monthly").click();
+  await sheet.getByLabel("Amount").fill("110");
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet).toHaveCount(0);
+  expect((await snapshot(page)).subscriptions[0].prices[0])
+    .toMatchObject({ first_charge_on: "2027-01-05", interval_unit: "month", amount: { minor: 11000 } });
+
+  await change(page, "change_price", { id, from: "2027-01-05", amount: "100" });
+  await page.reload();
+  await page.getByRole("button", { name: "Change price" }).click();
+  await sheet.getByLabel("It also bills on another day").check();
+  await sheet.getByLabel("First charge on the new day").fill("2026-12-15");
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".toast")).toContainText("Plan: price changed. 5 December is no longer a billing date.");
+});

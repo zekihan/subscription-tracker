@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type React from "react";
 import { allMembers, allTags } from "../data/costs.ts";
 import { longDate, nearDate } from "../data/dates.ts";
-import { edited, getStore } from "../data/index.ts";
+import { edited, getStore, priceBefore } from "../data/index.ts";
 import { formatMoney } from "../data/amounts.ts";
 import { BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PriceAmount, readNewPrice, readPrice, useAmountReader } from "./fields.tsx";
 import type { PriceDraft } from "./fields.tsx";
@@ -245,8 +245,10 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
   const ended = sub.ends_on ?? sub.end_dates.filter(end => end <= snapshot.today).at(-1) ?? snapshot.today;
   const ahead = ended >= snapshot.today;
   const [never, setNever] = useState(false);
-  const [draft, setDraft] = useState<PriceDraft>({ ...draftOf(sub.price), first: snapshot.today, billingDay: "" });
-  const patch = (change: Partial<PriceDraft>) => setDraft({ ...draft, ...change });
+  const [edits, setEdits] = useState<Partial<PriceDraft> & { first: string }>({ first: snapshot.today, billingDay: "" });
+  const base = priceBefore(sub, edits.first);
+  const draft: PriceDraft = { ...draftOf(base), ...edits };
+  const patch = (change: Partial<PriceDraft>) => setEdits({ ...edits, ...change });
   const simple = ahead || never;
 
   function submit(): void {
@@ -255,7 +257,7 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
         result => done(`${sub.name} goes on`, result));
       return;
     }
-    const { fields, error } = readNewPrice(draft, sub.price, read);
+    const { fields, error } = readNewPrice(draft, base, read);
     if (error || !draft.first) {
       form.setError(error || "Enter the date.");
       return;

@@ -4,6 +4,7 @@ import { editable, formatMinor, formatMoney, parseAmount, wholeLira } from "../s
 import { axisTicks, estimate, firstMonth, isDue, matching, monthTotals } from "../src/data/costs.ts";
 import { addMonths, dayNumber, distance, isLastOfMonth, longDate, nearDate, shortDate, timeText } from "../src/data/dates.ts";
 import { edited } from "../src/data/edited.ts";
+import { priceBefore, priceOn } from "../src/data/prices.ts";
 import { charge, coming, emptySnapshot, lira, subscription } from "./fixtures.ts";
 
 test("amounts are written as in Turkey", () => {
@@ -117,4 +118,13 @@ test("only what was edited is sent, with what belongs to it", () => {
   assert.deepEqual(edited({ ...before, amount: "12" }, before, along), { amount: "12", currency: "TRY" });
   assert.deepEqual(edited({ ...before, tags: ["a", "b"] }, before, along), { tags: ["a", "b"] });
   assert.deepEqual(edited({ amount: "10", first_charge_on: "2026-01-15" }, before, along), { first_charge_on: "2026-01-15" });
+});
+
+test("a price form starts from the price in effect on the chosen day", () => {
+  const [price] = subscription("x").prices;
+  const at = (id: string, first: string, more: object = {}) => ({ ...price, id, first_charge_on: first, ...more });
+  const sub = subscription("x", { prices: [at("yearly", "2027-01-05"), at("off", "2026-12-20", { applies: false }), at("now", "2026-03-05"), at("trial", "2026-02-05", { amount: lira(0) })] });
+  assert.deepEqual(["2026-01-01", "2026-02-10", "2026-12-28", "2027-01-05"].map(day => priceOn(sub, day).id), ["trial", "trial", "now", "yearly"]);
+  assert.equal(priceBefore(sub, "2026-02-10").id, "now");
+  assert.equal(priceBefore(sub, "2026-12-28").id, "now");
 });

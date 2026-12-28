@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type React from "react";
 import { editable as editableAmount } from "../data/amounts.ts";
-import { longDate } from "../data/dates.ts";
-import { edited } from "../data/index.ts";
+import { longDate, nearDate } from "../data/dates.ts";
+import { edited, priceOn } from "../data/index.ts";
 import {
   BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PRICE_PARTS, PriceAmount, readNewPrice, readPrice, useAmountReader,
 } from "./fields.tsx";
@@ -17,15 +17,17 @@ export function ChangePriceSheet({ sub, from, amount }: { sub: Subscription; fro
   const done = useDone();
   const read = useAmountReader();
   const same = amount?.currency === sub.price.currency;
-  const [draft, setDraft] = useState({
-    ...draftOf(sub.price), first: from ?? sub.next_charge?.date ?? snapshot.today, billingDay: "",
-    amount: amount && same ? editableAmount(amount) : "",
+  // What wasn't edited follows the price in effect on the chosen day, which can be one that is planned.
+  const [edits, setEdits] = useState<Partial<PriceDraft> & { first: string }>({
+    first: from ?? sub.next_charge?.date ?? snapshot.today, billingDay: "", amount: amount && same ? editableAmount(amount) : "",
   });
+  const base = priceOn(sub, edits.first);
+  const draft: PriceDraft = { ...draftOf(base), ...edits };
   const [moves, setMoves] = useState(false);
-  const patch = (change: Partial<typeof draft>) => setDraft({ ...draft, ...change });
+  const patch = (change: Partial<PriceDraft>) => setEdits({ ...edits, ...change });
 
   function submit(): void {
-    const { fields, error } = readNewPrice(draft, sub.price, read);
+    const { fields, error } = readNewPrice(draft, base, read);
     if (error || !draft.first || (!moves && Object.keys(fields).length === 0)) {
       form.setError(error || (draft.first ? "Enter the new amount." : "Enter the date."));
       return;
@@ -38,7 +40,9 @@ export function ChangePriceSheet({ sub, from, amount }: { sub: Subscription; fro
   return (
     <Sheet title={`${sub.name}: change price`}>
       <SaveForm form={form} submit={submit}>
-        <p className="hint">Now {priceText(sub.price)}. Earlier months keep the old price.</p>
+        <p className="hint">
+          {base.id === sub.price.id ? "Now" : `From ${nearDate(base.first_charge_on, snapshot.today)} on`} {priceText(base)}. Earlier months keep the old price.
+        </p>
         <KindField draft={draft} onChange={patch} />
         <PriceAmount draft={draft} onChange={patch} />
         <IntervalField draft={draft} onChange={patch} />

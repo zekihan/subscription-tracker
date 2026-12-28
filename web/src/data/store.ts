@@ -23,6 +23,7 @@ export interface StoreState {
 }
 
 const TOAST_MS = 6000;
+const MS_PER_CHARACTER = 120;
 
 /** What one tab tells the others: a sign-out began or is finished, or the session has ended. */
 interface TabMessage {
@@ -285,7 +286,7 @@ export class Store {
     this.lastToastId += 1;
     const id = `t${this.lastToastId}`;
     this.setState({ toasts: [...this.state.toasts.slice(-1), { id, message, undo }] });
-    setTimeout(() => this.dismissToast(id), TOAST_MS);
+    setTimeout(() => this.dismissToast(id), Math.max(TOAST_MS, message.length * MS_PER_CHARACTER));
   }
 
   dismissToast(id: string): void {

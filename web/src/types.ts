@@ -196,6 +196,7 @@ export interface OpResult {
   results?: { result: string; charge_ids: string[]; waiting: Waiting | null }[];
   now_waiting?: Charge[];
   payment_method?: PaymentMethod;
+  note?: string | null;
 }
 
 export interface OpResponse {
