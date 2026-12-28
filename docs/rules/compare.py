@@ -268,8 +268,7 @@ class Trace:
         if len(self.sub.prices) < 2:
             return None
         price = self.rng.choice(self.sub.prices)
-        rules.remove_price(self.sub, price)
-        return {"name": price.name}
+        return {"name": price.name, "result": rules.remove_price(self.sub, price)}
 
     def seen(self):
         """Everything that the app shows about the subscription."""

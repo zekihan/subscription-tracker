@@ -254,6 +254,50 @@ func TestUndoKeepsPricesConsistent(t *testing.T) {
 		map[string]any{"changes.0.can_undo": true, "changes.1.can_undo": false})
 }
 
+func TestUndoLeavesNoPairOfTwoReceipts(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","kind":"variable","currency":"TRY","interval_unit":"month",
+		"first_charge_on":"2026-12-01"}`)
+	recorded := fixture.must(OpRecordCharges, `{"id":"{plan}","charges":[
+		{"amount":"100","currency":"TRY","date":"2026-12-01"},
+		{"amount":"120","currency":"TRY","date":"2026-12-02"}]}`)
+	fixture.ids["receipt"] = at(recorded, "results.0.charge_ids.0").(string)
+	fixture.ids["line"] = at(recorded, "results.1.charge_ids.0").(string)
+
+	corrected := fixture.must(OpUpdateCharge, `{"charge_id":"{line}","source":"statement"}`)
+	waiting := at(fixture.must("get_overview", `{}`), "to_check.0.charge.waiting.charge_id")
+	other := fixture.ids["receipt"]
+
+	if waiting == other {
+		other = fixture.ids["line"]
+	}
+
+	fixture.must(OpDecideCharge,
+		`{"charge_id":"`+waiting.(string)+`","answer":"pair","other_id":"`+other+`"}`)
+
+	undo := `{"change_id":"` + corrected["change_id"].(string) + `"}`
+	fixture.refuse("undo", undo, "changed since")
+	fixture.check(fixture.must("list_history", `{}`), map[string]any{
+		"changes.0.can_undo": true, "changes.1.can_undo": false,
+	})
+}
+
+func TestUndoPutsNoPauseBeforeTheStart(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2027-02-05"}`)
+	older := fixture.must(OpChangePrice, `{"id":"{plan}","amount":"90","from":"2026-01-05"}`)
+	fixture.must(OpEndSubscription, `{"id":"{plan}","ends_on":"2026-03-05"}`)
+	fixture.must(OpResumeSubscription, `{"id":"{plan}","first_charge_on":"2027-02-05"}`)
+	fixture.refuse("undo", `{"change_id":"`+older["change_id"].(string)+`"}`, "changed since")
+	fixture.check(fixture.must(OpEndSubscription, `{"id":"{plan}"}`),
+		map[string]any{"subscription.status": "ended"})
+}
+
 func TestDatesBefore2000(t *testing.T) {
 	t.Parallel()
 

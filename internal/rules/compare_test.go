@@ -330,6 +330,11 @@ func applyPrice(t *testing.T, sub *Subscription, step *traceStep) {
 		}
 	case "remove_price":
 		err = sub.RemovePrice(priceNamed(sub, step.Name))
+		if (err != nil) != (*step.Result == "refused") {
+			t.Fatalf("remove_price: %v, want %s", err, *step.Result)
+		}
+
+		err = nil
 	default:
 		t.Fatalf("unknown step %s", step.Do)
 	}

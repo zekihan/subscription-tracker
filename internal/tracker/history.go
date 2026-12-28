@@ -331,11 +331,20 @@ func (current *state) revert(change *store.Change) (rows, error) {
 
 	forgetRemovedCharges(reverted)
 
-	if movedAcrossEnd(current.before, reverted) || !consistent(current.before, reverted) {
+	if movedAcrossEnd(current.before, reverted) || !consistent(current.before, reverted) ||
+		!current.sound(reverted, change.SubscriptionIDs) {
 		return nil, errChangedSince
 	}
 
 	return reverted, nil
+}
+
+// at returns the state with other records.
+func (current *state) at(stored rows) *state {
+	other := *current
+	other.build(stored)
+
+	return &other
 }
 
 // without returns the records with some edits taken back.

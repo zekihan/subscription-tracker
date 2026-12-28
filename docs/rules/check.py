@@ -967,6 +967,35 @@ change_price(s, D(2027, 1, 5), amount=11990)
 eq("a new price before the end", (s.status(today), s.end_date(today)), ("ending", D(2027, 3, 5)))
 resume(s, D(2027, 5, 5))
 eq("and a planned restart after it", s.status(today), "active")
+s = plan(F, 10000, "TRY", D(2026, 1, 1))
+change_price(s, D(2026, 6, 1), amount=20000)
+end(s, today, D(2026, 4, 1))
+eq(
+    "removing the only price that applied can't start an ended plan again",
+    (remove_price(s, s.ordered()[0]), s.status(today), month(s, 2026, 3), month(s, 2026, 7)),
+    ("refused", "ended", 10000, 0),
+)
+s = plan(F, 10000, "TRY", D(2026, 1, 5))
+end(s, today, D(2026, 3, 5))
+resume(s, D(2027, 2, 5))
+eq("a planned restart whose earlier period goes", remove_price(s, s.ordered()[0]), "removed")
+eq("starts then, without a pause before it", (s.status(today), s.end_dates), ("active", []))
+end(s, today)
+eq("and can be called off", (s.status(today), len(s.prices), s.due(D(2028, 1, 1))), ("ended", 1, []))
+s = plan(V, None, "TRY", D(2026, 12, 1))
+r, x = receipt(D(2026, 12, 1), 10000, "TRY"), line(D(2026, 12, 2), 12000)
+record(s, r)
+record(s, x)
+decide(s, r, "pair", x)
+correct(s, r, amount=9000)
+eq("one line has one partner", (decide(s, r, "add"), month(s, 2026, 12)), ("counted", 22000))
+s = plan(F, 10000, "TRY", D(2026, 12, 1))
+r = receipt(D(2026, 12, 1), 10000, "TRY", "extra")
+for entry in (receipt(D(2026, 12, 1), 10000, "TRY"), r, receipt(D(2026, 12, 2), 10000, "TRY", "extra")):
+    record(s, entry)
+eq("read as regular and extra", (month(s, 2026, 12), len(s.waiting())), (10000, 1))
+decide(s, r, "dismiss")
+eq("its second mail goes with it", (month(s, 2026, 12), len(s.waiting())), (10000, 0))
 s = plan(amount=10000, cur="TRY", first=D(2026, 1, 24))
 for entry in (
     line(D(2026, 1, 28), 10000),
@@ -1429,9 +1458,9 @@ for n in range(runs * 4):
         ):
             change_price(s, now + day(rng.randint(0, 200)), amount=rng.randint(50, 500))
         elif what == "remove" and len(s.prices) > 1:
-            gone = rng.choice(s.ordered()[1:])
-            before = s.ordered()[s.ordered().index(gone) - 1]
-            cut_short = s.stop(before)[1]
+            gone = rng.choice(s.ordered())
+            place = s.ordered().index(gone)
+            cut_short = place == 0 or s.stop(s.ordered()[place - 1])[1]
             remove_price(s, gone)
             after = {d for d, _ in s.billing_dates(far)}
             if cut_short:

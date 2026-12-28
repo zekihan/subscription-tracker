@@ -271,7 +271,7 @@ class Subscription:
         charges, used = [], set()
         for r in receipts:
             x = r.pair_with or next((x for x in lines if x.pair_with is r), None)
-            if x and not x.removed:
+            if x and not x.removed and id(x) not in used:
                 charges.append(Charge(r, x, mails[id(r)][1:]))
                 used |= {id(r), id(x)}
         fits = sorted(
@@ -334,7 +334,11 @@ class Subscription:
                 else counted.append(c)
             )
         for r in twice:
-            alone = Charge(r, None) if r.source == "receipt" else Charge(None, r)
+            alone = (
+                Charge(r, None, mails[id(r)][1:])
+                if r.source == "receipt"
+                else Charge(None, r)
+            )
             waiting.append(
                 (
                     alone,
@@ -749,6 +753,8 @@ def decide(
         wrong = next(c for c in sub.charges() if other in c.records())
         remove(*wrong.records(), *wrong.repeats)
     for r in mine.records():
+        if r.version_of:  # the corrected one keeps its partner
+            r.pair_with = None
         r.removed, r.accepted, r.version_of = False, True, None
         r.apart_from += tuple(o for c in hits for o in c.records() if not o.removed)
     return "counted"
@@ -849,8 +855,10 @@ def end(sub: Subscription, today: date, on: date | None = None) -> date:
         if there and not restart:
             return there
         before = [e for e in sub.end_dates if restart and e < restart]
-        if before and restart not in sub.settled():  # whatever the notice
-            sub.prices = [p for p in sub.prices if p.first < restart]
+        left = [p for p in sub.prices if restart and p.first < restart]
+        # Whatever the notice, as long as there was a period before it.
+        if before and left and restart not in sub.settled():
+            sub.prices = left
             sub.end_dates = before
             return max(before)
         on = sub.first_avoidable(today, restart if there else None) or today
@@ -868,7 +876,8 @@ def end(sub: Subscription, today: date, on: date | None = None) -> date:
 def resume(sub: Subscription, on: date, **new) -> None:
     """On or before the end date the plan goes on as if it had not ended.
 
-    Later it starts again with a price of its own, and what was planned for after that day is removed.
+    Later it starts again with a price of its own, and what is still planned after that day is removed. What has
+    already started since then stays, so that a pause can be added to the past.
     When it started again on that day already, saying so again changes nothing.
     """
     if any(p.resumes and p.first == on and sub.applies(p) for p in sub.prices):
@@ -888,15 +897,28 @@ def resume(sub: Subscription, on: date, **new) -> None:
     sub.prices.append(replace(base, first=on, day=None, resumes=True, **new))
 
 
-def remove_price(sub: Subscription, price: Price) -> None:
-    """The next price of the same period starts it when its first price is removed, if it is ever charged."""
+def remove_price(sub: Subscription, price: Price) -> str:
+    """The next price of the same period starts it when its first price is removed, if it is ever charged.
+
+    After the very first one, the next is simply the start, and no pause comes before it. Refused when a price
+    would apply afterwards that doesn't now, because the plan ended before it.
+    """
     prices = sub.ordered()
     if len(prices) < 2:
-        return
+        return "refused"
+    left = replace(sub, prices=[p for p in prices if p is not price])
+    if not price.resumes and any(
+        left.applies(p) and not sub.applies(p) for p in left.prices
+    ):
+        return "refused"
     after = [p for p in prices if p.first > price.first]
     if price.resumes and after and sub.applies(after[0]):
         after[0].resumes = True
     sub.prices = [p for p in prices if p is not price]
+    if price is prices[0]:
+        after[0].resumes = False
+        sub.end_dates = [e for e in sub.end_dates if e >= after[0].first]
+    return "removed"
 
 
 def upcoming(sub: Subscription, today: date, within: int = 30):

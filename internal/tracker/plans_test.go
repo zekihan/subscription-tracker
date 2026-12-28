@@ -173,3 +173,36 @@ func TestCanceledTrialWithoutARate(t *testing.T) {
 		"unknown.len": 0, "not_converted.len": 0, "so_far.minor": float64(0),
 	})
 }
+
+func TestRemovingTheOnlyPriceThatApplied(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"200","interval_unit":"month",
+		"first_charge_on":"2026-06-01"}`)
+	added := fixture.must(OpChangePrice, `{"id":"{plan}","amount":"100","from":"2026-01-01"}`)
+	fixture.ids["january"] = at(added, "price.id").(string)
+	fixture.must(OpEndSubscription, `{"id":"{plan}","ends_on":"2026-04-01"}`)
+
+	fixture.refuse(OpRemovePrice, `{"price_id":"{january}"}`, "would start again")
+	fixture.refuse("undo", `{"change_id":"`+added["change_id"].(string)+`"}`, "changed since")
+	fixture.check(fixture.must("get_subscription", `{"id":"{plan}"}`),
+		map[string]any{"subscription.status": "ended"})
+}
+
+func TestRemovingThePriceBeforeAPlannedRestart(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05","ends_on":"2026-03-05"}`)
+	fixture.must(OpResumeSubscription, `{"id":"{plan}","first_charge_on":"2027-02-05"}`)
+	plan := fixture.must("get_subscription", `{"id":"{plan}"}`)
+	fixture.ids["january"] = at(plan, "subscription.prices.1.id").(string)
+	fixture.check(fixture.must(OpRemovePrice, `{"price_id":"{january}"}`), map[string]any{
+		"subscription.status": "active", "subscription.ends_on": nil,
+	})
+	fixture.check(fixture.must(OpEndSubscription, `{"id":"{plan}"}`), map[string]any{
+		"subscription.status": "ended", "subscription.price.first_charge_on": "2027-02-05",
+	})
+}

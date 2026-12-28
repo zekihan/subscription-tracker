@@ -93,7 +93,12 @@ func (sub *Subscription) sort() *sorting {
 			continue
 		}
 
-		waiting := &Waiting{Charge: single(record), Reason: ReadTwice, Hits: nil}
+		alone := single(record)
+		if record.Source == Receipt {
+			alone.Repeats = mails[record][1:]
+		}
+
+		waiting := &Waiting{Charge: alone, Reason: ReadTwice, Hits: nil}
 
 		for _, charge := range result.counted {
 			if slices.ContainsFunc(charge.Records(), func(other *Record) bool {
@@ -164,7 +169,8 @@ func (sub *Subscription) pair(receipts, lines []*Record, mails map[*Record][]*Re
 	}
 
 	for _, receipt := range receipts {
-		if line := sub.answered(receipt, lines); line != nil && !line.Removed() {
+		// A line has one partner.
+		if line := sub.answered(receipt, lines); line != nil && !line.Removed() && !used[line] {
 			join(receipt, line)
 		}
 	}

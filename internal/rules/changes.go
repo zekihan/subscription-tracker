@@ -9,9 +9,13 @@ import (
 
 // Reasons to refuse a change.
 var (
-	ErrResumeInstead  = errors.New("the plan has ended before that day; resume it instead")
-	ErrAcrossEnd      = errors.New("a price can't move across an end date; resume the plan instead")
-	ErrLastPrice      = errors.New("a subscription keeps at least one price")
+	ErrResumeInstead = errors.New("the plan has ended before that day; resume it instead")
+	ErrAcrossEnd     = errors.New("a price can't move across an end date; resume the plan instead")
+	ErrLastPrice     = errors.New("a subscription keeps at least one price")
+	ErrRevives       = errors.New(
+		"the plan ended before the next price, so it would start again without this one; " +
+			"correct the price or the end date instead",
+	)
 	ErrNotWaiting     = errors.New("the charge doesn't wait for an answer")
 	ErrNotInTheWay    = errors.New("the other charge no longer stands in the way")
 	ErrPaired         = errors.New("the other charge already has a partner from an earlier answer")
@@ -139,6 +143,10 @@ func (sub *Subscription) Add(record *Record) error {
 
 func (sub *Subscription) accept(asked *found) {
 	for _, record := range asked.charge.Records() {
+		if record.VersionOf != "" { // The corrected one keeps its partner.
+			record.PairWith = ""
+		}
+
 		record.RemovedAt, record.Accepted, record.VersionOf = 0, true, ""
 
 		for _, hit := range asked.hits {
@@ -424,8 +432,17 @@ func (sub *Subscription) MovePrice(price *Price, first date.Date) error {
 	return nil
 }
 
+// revives reports a price that would apply with other prices although the plan
+// ended before it.
+func (sub *Subscription) revives(left *Subscription) bool {
+	return slices.ContainsFunc(left.Prices, func(price *Price) bool {
+		return left.Applies(price) && !sub.Applies(price)
+	})
+}
+
 // RemovePrice deletes a price. The next price of the same period starts it
-// when its first price is removed, if it is ever charged.
+// when its first price is removed, if it is ever charged. After the very first
+// price the next one is simply the start, without a pause before it.
 func (sub *Subscription) RemovePrice(price *Price) error {
 	ordered := sub.Ordered()
 	if len(ordered) == 1 {
@@ -433,14 +450,32 @@ func (sub *Subscription) RemovePrice(price *Price) error {
 	}
 
 	index := slices.Index(ordered, price)
+	left := &Subscription{
+		Rates: sub.Rates, sorted: nil, grid: nil, Charges: nil, EndDates: sub.EndDates,
+		Prices: slices.DeleteFunc(
+			slices.Clone(ordered), func(p *Price) bool { return p == price },
+		),
+		Notice: sub.Notice,
+	}
+
+	if !price.Resumes && sub.revives(left) {
+		return ErrRevives
+	}
+
 	if price.Resumes && index+1 < len(ordered) && sub.Applies(ordered[index+1]) {
 		ordered[index+1].Resumes = true
 	}
 
-	sub.Prices = slices.DeleteFunc(
-		slices.Clone(sub.Prices),
-		func(p *Price) bool { return p == price },
-	)
+	sub.Prices = left.Prices
+
+	if index == 0 {
+		start := left.Prices[0]
+		start.Resumes = false
+		sub.EndDates = slices.DeleteFunc(slices.Clone(sub.EndDates), func(end date.Date) bool {
+			return end < start.First
+		})
+	}
+
 	sub.Touch()
 
 	return nil
@@ -492,19 +527,21 @@ func (sub *Subscription) End(today date.Date, on *date.Date) (date.Date, error) 
 }
 
 // callOff removes a planned resumption with everything after it, and returns
-// the end date before it. Without one it changes nothing.
+// the end date before it. Without one, or a price before it, it changes
+// nothing.
 func (sub *Subscription) callOff(restart date.Date) *date.Date {
 	before := slices.DeleteFunc(slices.Clone(sub.EndDates), func(end date.Date) bool {
 		return end >= restart
 	})
-	if len(before) == 0 {
+	left := slices.DeleteFunc(slices.Clone(sub.Prices), func(price *Price) bool {
+		return price.First >= restart
+	})
+
+	if len(before) == 0 || len(left) == 0 {
 		return nil
 	}
 
-	sub.EndDates = before
-	sub.Prices = slices.DeleteFunc(slices.Clone(sub.Prices), func(price *Price) bool {
-		return price.First >= restart
-	})
+	sub.EndDates, sub.Prices = before, left
 	sub.Touch()
 
 	last := slices.Max(before)

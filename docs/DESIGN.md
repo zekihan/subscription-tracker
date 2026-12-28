@@ -358,7 +358,9 @@ an earlier date appears. A stored rate never changes.
   that it is a billing date again.
 - A **correction** edits any price that was entered wrongly, also an old one, and the
   months it covers recalculate. A price that never applied, such as an increase that was
-  called off, is removed. A subscription keeps at least one price.
+  called off, is removed. A subscription keeps at least one price. Without the very first
+  one the next is simply the start, and no pause comes before it. A price isn't removed
+  when a plan that ended before the next one would start again without it.
 - A change that would first be charged on or after the end date, or during a pause, is
   refused with the advice to resume instead. So is a correction that would move a price
   across an end date.
@@ -419,9 +421,10 @@ one to resume, or a second one. The PWA shows the same check as a hint.
   one line of text. One tool call is one change, even when it records several charges.
 - An entry can be undone while every record it changed is still as the entry left it.
   Charges recorded since then don't stand in the way of undoing a price change or a move
-  to another card, only of undoing the adding of the subscription itself. A move can't be
-  undone once the old payment method is gone. An entry that
-  can't be undone any more shows "changed since".
+  to another card, only of undoing the adding of the subscription itself. A move can't
+  be undone once the old payment method is gone. Neither can a change whose undoing
+  would start an ended plan again, or leave a pair that isn't one receipt and one
+  statement line. An entry that can't be undone any more shows "changed since".
 - Undoing is an entry too, so it can be undone. A charge whose recording is undone counts
   as removed. What was recorded before it counts as it did.
 - Entries are kept for a year.
