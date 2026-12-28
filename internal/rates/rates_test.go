@@ -1,0 +1,260 @@
+package rates
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zekihan/subscription-tracker/internal/date"
+	"github.com/zekihan/subscription-tracker/internal/store"
+)
+
+// service answers like the Frankfurter API, up to a last day.
+type service struct {
+	requests []url.Values
+	status   int
+	last     date.Date
+	empty    bool
+}
+
+func (api *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	api.requests = append(api.requests, query)
+
+	if api.status != 0 {
+		http.Error(w, `{"status":422}`, api.status)
+
+		return
+	}
+
+	from, _ := date.Parse(query.Get("from"))
+	to, _ := date.Parse(query.Get("to"))
+	rows := []string{}
+
+	for on := from; on <= min(to, api.last) && !api.empty; on++ {
+		rows = append(rows, fmt.Sprintf(
+			`{"date":%q,"base":%q,"quote":"TRY","rate":%d.%02d}`,
+			on,
+			query.Get("base"),
+			40,
+			on.Day(),
+		))
+	}
+
+	fmt.Fprintf(w, "[%s]", strings.Join(rows, ",")) //nolint:gosec // Only a test sees it.
+}
+
+func setup(t *testing.T, answers *service, now *time.Time) (*Fetcher, *store.Store) {
+	t.Helper()
+
+	server := httptest.NewServer(answers)
+	t.Cleanup(server.Close)
+
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "tracker.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = st.Close() })
+
+	return New(st, server.URL, time.UTC, func() time.Time { return *now }), st
+}
+
+func ranges(t *testing.T, st *store.Store) map[string]store.RateRange {
+	t.Helper()
+
+	var found map[string]store.RateRange
+
+	err := st.Read(t.Context(), func(ctx context.Context, tx *store.Tx) error {
+		var err error
+
+		found, err = tx.RateRanges(ctx)
+
+		return err //nolint:wrapcheck // The test prints it.
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return found
+}
+
+func day(text string) date.Date {
+	parsed, err := date.Parse(text)
+	if err != nil {
+		panic(text)
+	}
+
+	return parsed
+}
+
+func TestUpdateFetchesOnlyWhatIsMissing(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	answers := &service{last: day("2026-12-27"), requests: nil, status: 0, empty: false}
+	fetcher, st := setup(t, answers, &now)
+
+	needs := Needs{}
+	needs.Add("TRY", day("2020-01-01"))
+	needs.Add("EUR", day("2025-10-01"))
+	needs.Add("EUR", day("2025-11-01"))
+
+	err := fetcher.Update(t.Context(), needs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Two requests for the euro, a year at a time, and one for the dollar.
+	if len(answers.requests) != 3 {
+		t.Fatalf("requests: %v", answers.requests)
+	}
+
+	for _, request := range answers.requests {
+		names := make([]string, 0, len(request))
+		for name := range request {
+			names = append(names, name)
+		}
+
+		slices.Sort(names)
+
+		if !slices.Equal(names, []string{"base", "from", "quotes", "to"}) {
+			t.Errorf("a request contains more than currencies and dates: %v", request)
+		}
+	}
+
+	// Today's rate isn't there yet, so today is asked for again.
+	want := store.RateRange{Currency: "EUR", First: day("2025-09-24"), Last: day("2026-12-27")}
+	if got := ranges(t, st)["EUR"]; got != want {
+		t.Errorf("range = %+v, want %+v", got, want)
+	}
+
+	answers.requests, answers.last = nil, day("2026-12-28")
+
+	for range 2 {
+		err = fetcher.Update(t.Context(), needs)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(answers.requests) != 2 || answers.requests[0].Get("from") != "2026-12-28" {
+		t.Errorf("later requests: %v", answers.requests)
+	}
+
+	age, known, err := fetcher.Age(t.Context())
+	if err != nil || !known || age != 9*time.Hour {
+		t.Errorf("age = %s, %v, %v", age, known, err)
+	}
+}
+
+func TestUpdateReportsFailures(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	answers := &service{
+		last: day(
+			"2026-12-28",
+		),
+		requests: nil,
+		status:   http.StatusUnprocessableEntity,
+		empty:    false,
+	}
+	fetcher, st := setup(t, answers, &now)
+	needs := Needs{"EUR": day("2026-12-01")}
+
+	if missing := fetcher.Missing(needs, ranges(t, st)); len(missing) != 1 {
+		t.Errorf("missing = %v", missing)
+	}
+
+	if fetcher.Update(t.Context(), needs) == nil {
+		t.Error("a refused request is no failure")
+	}
+
+	if missing := fetcher.Missing(needs, ranges(t, st)); len(missing) != 0 {
+		t.Errorf("a currency that failed a moment ago is asked for again: %v", missing)
+	}
+
+	now = now.Add(retryAfter + time.Second)
+
+	if missing := fetcher.Missing(needs, ranges(t, st)); len(missing) != 1 {
+		t.Errorf("it is never tried again: %v", missing)
+	}
+
+	answers.status, answers.empty = 0, true
+
+	if fetcher.Update(t.Context(), needs) == nil {
+		t.Error("no rates at all are no failure")
+	}
+
+	_, known, err := fetcher.Age(t.Context())
+	if known || err != nil {
+		t.Errorf("age without rates: %v, %v", known, err)
+	}
+}
+
+func TestRejectsOtherAnswers(t *testing.T) {
+	t.Parallel()
+
+	for _, body := range []string{
+		`{}`, `[{"date":"2026-11-01","base":"USD","quote":"TRY","rate":50}]`,
+		`[{"date":"2026-12-28","base":"EUR","quote":"TRY","rate":50}]`,
+		`[{"date":"2026-12-28","base":"USD","quote":"TRY","rate":0}]`,
+		`[{"date":"2026-12-28","base":"USD","quote":"TRY","rate":1e999999999}]`,
+		`[{"date":"soon","base":"USD","quote":"TRY","rate":50}]`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		fetcher := New(nil, server.URL, time.UTC, time.Now)
+
+		_, err := fetcher.request(t.Context(), "USD", day("2026-12-20"), day("2026-12-28"))
+		if err == nil {
+			t.Errorf("accepted %s", body)
+		}
+
+		server.Close()
+	}
+
+	var small entry
+
+	err := json.Unmarshal([]byte(`{"rate":5.0e-05}`), &small)
+	if err != nil || small.Rate.String() != "5.0e-05" {
+		t.Errorf("small rates come with an exponent: %v, %v", small.Rate, err)
+	}
+}
+
+func TestRunWakes(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	answers := &service{last: day("2026-12-28"), requests: nil, status: 0, empty: false}
+	fetcher, _ := setup(t, answers, &now)
+	asked := make(chan struct{})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go fetcher.Run(ctx, func(context.Context) (Needs, error) {
+		asked <- struct{}{}
+
+		return Needs{}, nil
+	})
+
+	<-asked
+	fetcher.Wake()
+
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wake did nothing")
+	}
+}
