@@ -201,9 +201,16 @@ func TestAPauseAddedToThePast(t *testing.T) {
 			"months.11.actual.text": "200,00 TRY",
 		},
 	)
-	fixture.must("undo", `{"change_id":"`+first["change_id"].(string)+`"}`)
+	undone := fixture.must("undo", `{"change_id":"`+first["change_id"].(string)+`"}`)
 	fixture.check(fixture.must("get_subscription", `{"id":"{plan}"}`), map[string]any{
 		"subscription.prices.len": 3, "subscription.status": "ended",
+	})
+
+	// The restart is why September applies again, not the price that goes.
+	fixture.must("undo", `{"change_id":"`+undone["change_id"].(string)+`"}`)
+	fixture.check(fixture.must("get_subscription", `{"id":"{plan}"}`), map[string]any{
+		"subscription.prices.len": 3, "subscription.status": "active",
+		"subscription.price.amount.text": "200,00 TRY",
 	})
 }
 

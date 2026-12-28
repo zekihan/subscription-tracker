@@ -41,15 +41,18 @@ func (current *state) sound(reverted rows, subscriptionIDs []string) bool {
 	return true
 }
 
+// revives reports a price that applies again only because another one goes, and
+// not because of a restart or an end date that the same undo changes.
 func revives(was, sub *subscription) bool {
-	taken := slices.ContainsFunc(was.Prices, func(price *rules.Price) bool {
+	left := *was.Subscription
+	left.Prices = slices.DeleteFunc(slices.Clone(was.Prices), func(price *rules.Price) bool {
 		return priceWithID(sub, price.ID) == nil
 	})
+	left.Touch()
 
-	return taken && slices.ContainsFunc(sub.Prices, func(price *rules.Price) bool {
-		before := priceWithID(was, price.ID)
-
-		return before != nil && sub.Applies(price) && !was.Applies(before)
+	return slices.ContainsFunc(left.Prices, func(price *rules.Price) bool {
+		return !was.Applies(price) && left.Applies(price) &&
+			sub.Applies(priceWithID(sub, price.ID))
 	})
 }
 
