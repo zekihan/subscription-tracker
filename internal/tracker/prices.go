@@ -3,7 +3,6 @@ package tracker
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -122,30 +121,17 @@ func (current *state) newNote(
 func (current *state) oldDatesBefore(
 	ctx context.Context, changeID, subscriptionID string,
 ) (*oldDates, error) {
-	change, err := current.tx.Change(ctx, changeID)
-	if err != nil {
-		return nil, fmt.Errorf("read latest change: %w", err)
+	stored, err := current.rowsBefore(ctx, changeID)
+	if err != nil || stored == nil {
+		return nil, err
 	}
 
-	edits, err := current.unedited(change)
-	if err != nil {
-		return nil, nil //nolint:nilnil,nilerr // It can't be told any more.
-	}
-
-	stored, err := current.without(edits)
+	sub, err := current.at(stored).find(subscriptionID)
 	if err != nil {
 		return nil, err
 	}
 
-	earlier := *current
-	earlier.build(stored)
-
-	sub, err := earlier.find(subscriptionID)
-	if err != nil {
-		return nil, err
-	}
-
-	dates := earlier.oldDates(sub)
+	dates := current.oldDates(sub)
 
 	return &dates, nil
 }

@@ -976,6 +976,16 @@ eq(
     ("refused", "ended", 10000, 0),
 )
 s = plan(F, 10000, "TRY", D(2026, 1, 5))
+change_price(s, D(2026, 9, 5), amount=20000)
+change_price(s, D(2027, 3, 5), amount=30000)
+end(s, today, D(2026, 3, 5))
+resume(s, D(2026, 6, 5), today)
+eq(
+    "a pause added to the past keeps the price that came after it, not the one still planned",
+    ([month(s, 2026, m) for m in (2, 3, 5, 6, 8, 9, 12)], [p.amount for p in s.ordered()]),
+    ([10000, 0, 0, 10000, 10000, 20000, 20000], [10000, 10000, 20000]),
+)
+s = plan(F, 10000, "TRY", D(2026, 1, 5))
 end(s, today, D(2026, 3, 5))
 resume(s, D(2027, 2, 5))
 eq("a planned restart whose earlier period goes", remove_price(s, s.ordered()[0]), "removed")
@@ -1465,6 +1475,34 @@ for n in range(runs * 4):
             after = {d for d, _ in s.billing_dates(far)}
             if cut_short:
                 assert after <= was, ("removing a price filled a gap", seed, n)
+# A pause added to the past cuts out its own days only, whatever happened before and after it.
+for n in range(runs * 4):
+    now, unit = D(2026, 12, 28), rng.choice(["month", "month", "week", "year"])
+    s = plan(F, 100, "TRY", D(2022, rng.randint(1, 12), rng.randint(1, 28)), unit)
+    for _step in range(rng.randint(0, 3)):
+        dates = [d for d, _ in s.billing_dates(now)]
+        change_price(s, rng.choice(dates), amount=rng.randint(101, 900))
+    if rng.random() < 0.5:
+        dates = [d for d, _ in s.billing_dates(now)]
+        end(s, now, rng.choice(dates[1:] or [now]))
+    was = {d: p.amount for d, p in s.billing_dates(now)}
+    runs_of = [[]]
+    for d, p in s.billing_dates(now):
+        if runs_of[-1] and p.amount != was[runs_of[-1][-1]]:
+            runs_of.append([])
+        runs_of[-1].append(d)
+    same = rng.choice(runs_of)  # the gap lies within one price
+    if len(same) < 3:
+        continue
+    low, high = sorted(rng.sample(range(1, len(same)), 2))
+    first, back, last = same[low], same[high], list(s.end_dates)
+    end(s, now, first)
+    resume(s, back, now)
+    for e in last:
+        end(s, now, e)
+    got = {d: p.amount for d, p in s.billing_dates(now)}
+    want = {d: a for d, a in was.items() if not first <= d < back}
+    assert got == want, ("a pause in the past changed other months", seed, n, first, back, last, s.prices, s.end_dates)
 print(
     f"{done} figures and rules as designed. {total} random orders of receipts and statement lines: "
     "always the same result, never a charge too many, and reading them again changed nothing. "

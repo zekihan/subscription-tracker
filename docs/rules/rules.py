@@ -873,7 +873,7 @@ def end(sub: Subscription, today: date, on: date | None = None) -> date:
     return min(e for e in sub.end_dates if e >= (sub.opened(on) or on))
 
 
-def resume(sub: Subscription, on: date, **new) -> None:
+def resume(sub: Subscription, on: date, today: date | None = None, **new) -> None:
     """On or before the end date the plan goes on as if it had not ended.
 
     Later it starts again with a price of its own, and what is still planned after that day is removed. What has
@@ -892,8 +892,8 @@ def resume(sub: Subscription, on: date, **new) -> None:
     later = [p for p in prices if p.first > base.first]
     if (base.kind, base.amount) == ("fixed", 0) and later:
         base = later[0]  # the price after a trial
-    sub.prices = [p for p in prices if p.first < on]
-    sub.end_dates = [e for e in sub.end_dates if e < on]
+    sub.prices = [p for p in prices if p.first < on or on < p.first <= (today or on)]
+    sub.end_dates = [e for e in sub.end_dates if e < on or on < e <= (today or on)]
     sub.prices.append(replace(base, first=on, day=None, resumes=True, **new))
 
 

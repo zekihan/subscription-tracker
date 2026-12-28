@@ -279,16 +279,20 @@ The price fields are `kind`, `amount`, `currency`, `interval_unit`, `interval_co
 | `change_price` | `id`, `from?` or `first_charge_on?`, price fields that change | `price`, `note`, `subscription` |
 | `update_price` | `price_id`, `first_charge_on?`, price fields that change | `price`, `note`, `subscription` |
 | `remove_price` | `price_id` | `price`, `note`, `subscription` |
-| `end_subscription` | `id`, `ends_on?` | `ends_on`, `still_charged[]` (`Coming`), `subscription` |
-| `resume_subscription` | `id`, `first_charge_on?`, price fields | `subscription` |
+| `end_subscription` | `id`, `ends_on?` | `ends_on`, `still_charged[]` (`Coming`), `note`, `subscription` |
+| `resume_subscription` | `id`, `first_charge_on?`, price fields | `note`, `subscription` |
 | `remove_subscription` | `id` | `removed` (`Named`) |
 
-`note` is `null` while the billing day stays. Otherwise it is a sentence for the owner about
-the last billing date before the new price, such as "5 January is no longer a billing
-date." or "5 January still counts as paid. Record 0 for it if it wasn't taken." It has a
-second sentence when the last date before the price that follows changes too. A date that
-had moved and is back is named as well: "25 December is a billing date again." A request
-that is repeated right away gets the same `note` again.
+The `note` of a price is `null` while the billing day stays. Otherwise it is a sentence
+for the owner about the last billing date before the new price, such as "5 January is no
+longer a billing date." or "5 January still counts as paid. Record 0 for it if it wasn't
+taken." It has a second sentence when the last date before the price that follows
+changes too. A date that had moved and is back is named as well: "25 December is a
+billing date again." A request that is repeated right away gets the same `note` again.
+
+The `note` of `end_subscription` and `resume_subscription` is `null` unless they change
+something else that was recorded: "Its end date was 5 November 2026.", "The price from
+5 March 2027 (₺300,00, monthly) was removed." or "… applies again."
 
 ### Charges
 

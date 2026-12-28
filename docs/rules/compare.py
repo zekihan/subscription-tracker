@@ -261,7 +261,7 @@ class Trace:
         on = self.today + day(self.rng.randint(-60, 30))
         if not self.sub.end_dates or on < self.sub.ordered()[0].first:
             return None
-        rules.resume(self.sub, on)
+        rules.resume(self.sub, on, self.today)
         return {"start": text(on)}
 
     def remove_price(self):

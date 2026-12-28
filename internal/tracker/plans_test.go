@@ -174,6 +174,67 @@ func TestCanceledTrialWithoutARate(t *testing.T) {
 	})
 }
 
+func TestAPauseAddedToThePast(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05"}`)
+	fixture.must(OpChangePrice, `{"id":"{plan}","amount":"200","from":"2026-09-05"}`)
+	fixture.must(OpChangePrice, `{"id":"{plan}","amount":"300","from":"2027-03-05"}`)
+	fixture.check(fixture.must(OpEndSubscription, `{"id":"{plan}","ends_on":"2026-03-05"}`),
+		map[string]any{"note": nil})
+
+	resume := `{"id":"{plan}","first_charge_on":"2026-06-05"}`
+	note := "The price from 5 September 2026 (₺200,00, monthly) applies again. " +
+		"The price from 5 March 2027 (₺300,00, monthly) was removed."
+	first := fixture.must(OpResumeSubscription, resume)
+	fixture.check(first, map[string]any{"changed": true, "note": note})
+	fixture.check(fixture.must(OpResumeSubscription, resume),
+		map[string]any{"changed": false, "change_id": first["change_id"], "note": note})
+	fixture.check(
+		fixture.must("monthly_costs", `{"id":"{plan}","from":"2026-01","to":"2026-12"}`),
+		map[string]any{
+			"months.1.actual.text": "100,00 TRY", "months.2.actual.text": "0,00 TRY",
+			"months.4.actual.text": "0,00 TRY", "months.5.actual.text": "100,00 TRY",
+			"months.7.actual.text": "100,00 TRY", "months.8.actual.text": "200,00 TRY",
+			"months.11.actual.text": "200,00 TRY",
+		},
+	)
+	fixture.must("undo", `{"change_id":"`+first["change_id"].(string)+`"}`)
+	fixture.check(fixture.must("get_subscription", `{"id":"{plan}"}`), map[string]any{
+		"subscription.prices.len": 3, "subscription.status": "ended",
+	})
+}
+
+func TestNotesAboutEndDates(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05","ends_on":"2026-11-05"}`)
+
+	end := `{"id":"{plan}","ends_on":"2026-03-05"}`
+	for _, changed := range []bool{true, false} {
+		fixture.check(fixture.must(OpEndSubscription, end), map[string]any{
+			"changed": changed, "note": "Its end date was 5 November 2026.",
+		})
+	}
+
+	// To take a cancellation back is what was asked for.
+	fixture.must(OpEndSubscription, `{"id":"{plan}","ends_on":"2027-03-05"}`)
+	fixture.check(fixture.must(OpResumeSubscription, `{"id":"{plan}"}`),
+		map[string]any{"changed": true, "note": nil})
+
+	// Calling off a restart takes what was planned after it along.
+	fixture.must(OpEndSubscription, `{"id":"{plan}","ends_on":"2026-10-05"}`)
+	fixture.must(OpResumeSubscription, `{"id":"{plan}","first_charge_on":"2027-02-05"}`)
+	fixture.check(fixture.must(OpEndSubscription, `{"id":"{plan}"}`), map[string]any{
+		"ends_on": "2026-10-05",
+		"note":    "The price from 5 February 2027 (₺100,00, monthly) was removed.",
+	})
+}
+
 func TestRemovingTheOnlyPriceThatApplied(t *testing.T) {
 	t.Parallel()
 

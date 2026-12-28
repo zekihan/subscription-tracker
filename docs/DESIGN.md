@@ -379,13 +379,16 @@ an earlier date appears. A stored rate never changes.
 - An end date stops all prices of its period, also one that was planned for later. Those
   stay in the price history without applying. A plan that ends on its first charge date is
   never charged.
+- Both answers name what was recorded and is no longer so: an end date that was replaced,
+  and prices or end dates that are gone or apply again.
 - Resuming on or before the end date removes it, and everything applies again as if the
-  plan had not ended, such as the price that follows a trial. Resuming later starts a new
-  period with a price of its own, so the pause has no charges. An increase or anything
-  else that had been planned for after that day is removed. Resuming a running plan that
-  has no end date changes nothing, and neither does naming a day on which it already
-  started again, also when it has ended once more since. The PWA offers it whenever an end
-  date lies ahead, whatever the status, and when the plan is paused or has ended.
+  plan had not ended, such as the price that follows a trial. Resuming later starts a
+  new period with a price of its own, so the pause has no charges. What is still planned
+  after today is removed. What has started since the day of the restart stays, so that a
+  pause can be added to the past. Resuming a running plan that has no end date changes
+  nothing, and neither does naming a day on which it already started again, also when it
+  has ended once more since. The PWA offers it whenever an end date lies ahead, whatever
+  the status, and when the plan is paused or has ended.
 - The status is worked out from the dates: trial, active, ending, paused (between an end
   date and a planned resumption) or ended. *Current* means any but ended. A plan with an
   end date ahead is ending, also when another price starts before that. With a planned

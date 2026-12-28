@@ -317,7 +317,7 @@ func subscriptionTools() []tool {
 			name: "end_subscription",
 			description: "The owner canceled it. Without ends_on it ends on the first billing date that can still be avoided, after the notice. " +
 				"Tell the owner the end date and every charge that still comes before it. An end date in the past, or another one than " +
-				"recorded, is set with ends_on.",
+				"recorded, is set with ends_on. Tell the owner what note says about what was recorded before.",
 			input: object(map[string]any{
 				"id": id(
 					"subscription",
@@ -329,7 +329,8 @@ func subscriptionTools() []tool {
 			name: "resume_subscription",
 			description: "Take back a cancellation, or start again after a pause. On or before the end date the plan goes on as if it had not " +
 				"ended. Later it starts a new period, and the pause has no charges. When the owner never stopped using it, pass the end date " +
-				"as first_charge_on.",
+				"as first_charge_on. For a pause in the past, end it with the first day of the pause and resume it with the first charge " +
+				"after it: what has started since then stays. Tell the owner what note says about prices and end dates.",
 			input: object(with(priceFields(), map[string]any{
 				"id":              id("subscription"),
 				"first_charge_on": text("First charge after the pause. Default today."),

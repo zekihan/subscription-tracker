@@ -458,6 +458,8 @@ type EndInput struct {
 type EndOutput struct {
 	Changed
 
+	// Note says what was recorded before and is no longer so.
+	Note         *string      `json:"note"`
 	EndsOn       date.Date    `json:"ends_on"`
 	StillCharged []Coming     `json:"still_charged"`
 	Subscription Subscription `json:"subscription"`
@@ -484,7 +486,11 @@ func (svc *Service) EndSubscription(ctx context.Context, input *EndInput) (EndOu
 		}
 
 		output := EndOutput{
-			Changed: noChange(), EndsOn: 0, StillCharged: []Coming{}, Subscription: noView(),
+			Changed:      noChange(),
+			Note:         nil,
+			EndsOn:       0,
+			StillCharged: []Coming{},
+			Subscription: noView(),
 		}
 
 		if view := current.view(sub); ends == nil &&
@@ -509,9 +515,16 @@ func (svc *Service) EndSubscription(ctx context.Context, input *EndInput) (EndOu
 			text = "ended on "
 		}
 
+		before := current.before
+
 		output.Changed, err = current.commit(ctx, OpEndSubscription,
 			sub.row.Name+": "+text+current.dayText(output.EndsOn), sub.row.ID)
+		if err != nil {
+			return EndOutput{}, err
+		}
+
 		output.Subscription = current.view(sub)
+		output.Note, err = current.periodNote(ctx, OpEndSubscription, sub, before, output.Changed)
 
 		return output, err
 	})
@@ -525,15 +538,24 @@ type ResumeInput struct {
 	FirstChargeOn *string `json:"first_charge_on,omitempty"`
 }
 
+// ResumeOutput is a subscription that goes on.
+type ResumeOutput struct {
+	Changed
+
+	// Note says what was recorded before and is gone, or applies again.
+	Note         *string      `json:"note"`
+	Subscription Subscription `json:"subscription"`
+}
+
 // ResumeSubscription removes the end date, or starts a new price after a
 // pause.
 func (svc *Service) ResumeSubscription(
 	ctx context.Context, input *ResumeInput,
-) (ChangeOutput, error) {
-	return write(ctx, svc, func(ctx context.Context, current *state) (ChangeOutput, error) {
+) (ResumeOutput, error) {
+	return write(ctx, svc, func(ctx context.Context, current *state) (ResumeOutput, error) {
 		sub, err := current.find(input.ID)
 		if err != nil {
-			return ChangeOutput{}, err
+			return ResumeOutput{}, err
 		}
 
 		on := current.today
@@ -541,20 +563,20 @@ func (svc *Service) ResumeSubscription(
 		if input.FirstChargeOn != nil {
 			on, err = parseDate("first_charge_on", *input.FirstChargeOn)
 			if err != nil {
-				return ChangeOutput{}, err
+				return ResumeOutput{}, err
 			}
 
 			err = checkYear("first_charge_on", on, current.today)
 			if err != nil {
-				return ChangeOutput{}, err
+				return ResumeOutput{}, err
 			}
 		}
 
 		again := sub.ResumesOn(on)
 
-		price, err := input.resume(sub, on, again)
+		price, err := input.resume(sub, on, current.today, again)
 		if err != nil {
-			return ChangeOutput{}, err
+			return ResumeOutput{}, err
 		}
 
 		text := "resumed"
@@ -563,7 +585,7 @@ func (svc *Service) ResumeSubscription(
 		case price != nil:
 			err = checkPrice(price)
 			if err != nil {
-				return ChangeOutput{}, err
+				return ResumeOutput{}, err
 			}
 
 			text = "resumes on "
@@ -573,22 +595,29 @@ func (svc *Service) ResumeSubscription(
 
 			text += current.dayText(price.First) + ", " + priceText(price)
 		case !input.empty() && !again:
-			return ChangeOutput{}, conflict(
+			return ResumeOutput{}, conflict(
 				"the plan goes on without a new price, so use change_price for another one",
 			)
 		}
 
+		before := current.before
+
 		result, err := current.commit(
 			ctx, OpResumeSubscription, sub.row.Name+": "+text, sub.row.ID,
 		)
+		if err != nil {
+			return ResumeOutput{}, err
+		}
 
-		return ChangeOutput{Changed: result, Subscription: current.view(sub)}, err
+		note, err := current.periodNote(ctx, OpResumeSubscription, sub, before, result)
+
+		return ResumeOutput{Changed: result, Note: note, Subscription: current.view(sub)}, err
 	})
 }
 
 func (input *ResumeInput) resume(
 	sub *subscription,
-	on date.Date,
+	on, today date.Date,
 	again bool,
 ) (*rules.Price, error) {
 	// Naming a day on which it already started again is the same request, also
@@ -599,7 +628,12 @@ func (input *ResumeInput) resume(
 
 	var fieldErr error
 
-	price, err := sub.Resume(on, newID, func(price *rules.Price) { fieldErr = input.apply(price) })
+	price, err := sub.Resume(
+		on,
+		today,
+		newID,
+		func(price *rules.Price) { fieldErr = input.apply(price) },
+	)
 
 	if fieldErr != nil {
 		return nil, fieldErr

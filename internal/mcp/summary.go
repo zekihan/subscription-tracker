@@ -32,7 +32,9 @@ func summary(tool string, output any) string {
 
 		return text
 	case tracker.PriceOutput:
-		return priceSummary(tool, &value)
+		return tool + " completed" + noteText(value.Note)
+	case tracker.ResumeOutput:
+		return tool + " completed" + noteText(value.Note)
 	case tracker.AddOutput:
 		return addSummary(&value)
 	case tracker.RecordOutput:
@@ -42,7 +44,7 @@ func summary(tool string, output any) string {
 			"Ends on %s; %d charges before that",
 			value.EndsOn,
 			len(value.StillCharged),
-		)
+		) + noteText(value.Note)
 	case tracker.MoveOutput:
 		return fmt.Sprintf(
 			"%d subscriptions moved to %s",
@@ -81,13 +83,12 @@ func detailSummary(value *tracker.GetOutput) string {
 	return text
 }
 
-func priceSummary(tool string, value *tracker.PriceOutput) string {
-	text := tool + " completed"
-	if value.Note != nil {
-		text += ". " + *value.Note + " Tell the owner."
+func noteText(note *string) string {
+	if note == nil {
+		return ""
 	}
 
-	return text
+	return ". " + *note + " Tell the owner."
 }
 
 func addSummary(value *tracker.AddOutput) string {

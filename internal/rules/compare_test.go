@@ -326,7 +326,7 @@ func applyPrice(t *testing.T, sub *Subscription, step *traceStep) {
 		}
 	case "resume":
 		if !sub.ResumesOn(*step.Start) {
-			_, err = sub.Resume(*step.Start, name, func(*Price) {})
+			_, err = sub.Resume(*step.Start, step.Today, name, func(*Price) {})
 		}
 	case "remove_price":
 		err = sub.RemovePrice(priceNamed(sub, step.Name))

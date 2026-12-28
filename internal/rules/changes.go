@@ -593,10 +593,11 @@ func (sub *Subscription) addEnd(on date.Date) date.Date {
 }
 
 // Resume removes the end date when the plan goes on by then, as if it had not
-// ended. Later it starts a new period with a price of its own, and what was
-// planned for after that day is removed. It returns that price, or nil.
+// ended. Later it starts a new period with a price of its own, and what is
+// still planned after today is removed. What has started since that day stays,
+// so that a pause can be added to the past. It returns that price, or nil.
 func (sub *Subscription) Resume(
-	on date.Date, newID func() string, terms func(*Price),
+	on, today date.Date, newID func() string, terms func(*Price),
 ) (*Price, error) {
 	ordered := sub.Ordered()
 
@@ -639,13 +640,16 @@ func (sub *Subscription) Resume(
 
 	price.FixDay()
 
+	gone := func(day date.Date) bool { return day == on || day > max(on, today) }
+
 	sub.Prices = append(
-		slices.DeleteFunc(slices.Clone(sub.Prices), func(p *Price) bool { return p.First >= on }),
+		slices.DeleteFunc(
+			slices.Clone(sub.Prices),
+			func(p *Price) bool { return gone(p.First) },
+		),
 		&price,
 	)
-	sub.EndDates = slices.DeleteFunc(slices.Clone(sub.EndDates), func(end date.Date) bool {
-		return end >= on
-	})
+	sub.EndDates = slices.DeleteFunc(slices.Clone(sub.EndDates), gone)
 	sub.Touch()
 
 	return &price, nil

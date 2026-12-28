@@ -313,7 +313,7 @@ func change(sub *Subscription, start string, move bool, terms func(*Price)) erro
 func resume(t *testing.T, sub *Subscription, on string, terms func(*Price)) {
 	t.Helper()
 
-	_, err := sub.Resume(day(on), newID, terms)
+	_, err := sub.Resume(day(on), day(on), newID, terms)
 	accept(t, "resume", err)
 }
 

@@ -339,6 +339,22 @@ func (current *state) revert(change *store.Change) (rows, error) {
 	return reverted, nil
 }
 
+// rowsBefore returns the records as they were before a change, or nil when
+// something changed since.
+func (current *state) rowsBefore(ctx context.Context, changeID string) (rows, error) {
+	change, err := current.tx.Change(ctx, changeID)
+	if err != nil {
+		return nil, fmt.Errorf("read latest change: %w", err)
+	}
+
+	edits, err := current.unedited(change)
+	if err != nil {
+		return nil, nil //nolint:nilnil,nilerr // It can't be told any more.
+	}
+
+	return current.without(edits)
+}
+
 // at returns the state with other records.
 func (current *state) at(stored rows) *state {
 	other := *current
