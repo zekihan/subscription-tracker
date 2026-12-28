@@ -253,3 +253,21 @@ func TestUndoKeepsPricesConsistent(t *testing.T) {
 	fixture.check(fixture.must("list_history", `{"subscription_id":"{netflix}"}`),
 		map[string]any{"changes.0.can_undo": true, "changes.1.can_undo": false})
 }
+
+func TestDatesBefore2000(t *testing.T) {
+	t.Parallel()
+
+	fixture := example(t)
+
+	for _, first := range []string{"1970-01-01", "1999-12-31"} {
+		fixture.refuse(OpAddSubscription, `{"name":"Old","amount":"5","currency":"EUR",
+			"interval_unit":"month","first_charge_on":"`+first+`"}`,
+			"first_charge_on must not be before 2000")
+		fixture.refuse(OpRecordCharges, `{"id":"{aws}","charges":[
+			{"amount":"5","currency":"USD","date":"`+first+`"}]}`,
+			"charges[0].date: must not be before 2000")
+	}
+
+	fixture.add("old", `{"name":"Old","amount":"5","interval_unit":"year",
+		"first_charge_on":"2000-01-01"}`)
+}

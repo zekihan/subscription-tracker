@@ -10,7 +10,8 @@ TypeScript (`web/src/types.ts`) must match this file. The rules are in
   left out. An unknown field in a request is refused.
 - IDs are 26-character ULIDs in upper case, made by the server. Only `op_id` is made by
   the PWA.
-- Dates are `YYYY-MM-DD` in `TIME_ZONE`, months `YYYY-MM`. Timestamps are RFC 3339 in UTC.
+- Dates are `YYYY-MM-DD` in `TIME_ZONE`, from 2000 on in a request, and months `YYYY-MM`.
+  Timestamps are RFC 3339 in UTC.
 - Amounts in a request are plain numbers with a dot, as a string (`"1299.90"`) or a JSON
   number. Anything else, such as `"1.299,90"`, is refused.
 - Amounts in an answer are `Money`: the text, and an integer in the currency's smallest

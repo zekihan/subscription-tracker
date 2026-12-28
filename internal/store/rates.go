@@ -13,11 +13,13 @@ type Rate struct {
 	Date     date.Date `db:"date"`
 }
 
-// RateRange is the range of days that was fetched for a currency.
+// RateAge is how many days a rate stands in for days without one.
+const RateAge = 7
+
+// RateRange is the range of days for which the rates of a currency are known.
 type RateRange struct {
-	Currency string    `db:"currency"`
-	First    date.Date `db:"first_on"`
-	Last     date.Date `db:"last_on"`
+	Currency    string
+	First, Last date.Date
 }
 
 // Rates returns every stored rate by currency and date.
@@ -32,25 +34,31 @@ func (tx *Tx) NewestRate(ctx context.Context) (*date.Date, error) {
 		"SELECT date FROM exchange_rates ORDER BY date DESC LIMIT 1")
 }
 
-// RateRanges returns the fetched ranges by currency.
+// RateRanges returns the range up to the newest rate by currency, as far back
+// as no day is left without a rate.
 func (tx *Tx) RateRanges(ctx context.Context) (map[string]RateRange, error) {
-	rows, err := list[RateRange](ctx, tx,
-		"SELECT currency, first_on, last_on FROM exchange_rate_ranges")
+	rates, err := tx.Rates(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	ranges := make(map[string]RateRange, len(rows))
-	for _, row := range rows {
-		ranges[row.Currency] = row
+	ranges := make(map[string]RateRange)
+
+	for _, rate := range rates {
+		known, ok := ranges[rate.Currency]
+		if !ok || rate.Date.Sub(known.Last) > RateAge+1 {
+			known = RateRange{Currency: rate.Currency, First: rate.Date, Last: rate.Date}
+		}
+
+		known.Last = rate.Date
+		ranges[rate.Currency] = known
 	}
 
 	return ranges, nil
 }
 
-// SaveRates stores new rates and the range they were fetched for, which
-// touches the stored range or is the first one. A stored rate never changes.
-func (tx *Tx) SaveRates(ctx context.Context, rates []Rate, fetched RateRange) error {
+// SaveRates stores new rates. A stored rate never changes.
+func (tx *Tx) SaveRates(ctx context.Context, rates []Rate) error {
 	for _, rate := range rates {
 		err := tx.exec(ctx, `
 			INSERT INTO exchange_rates (currency, date, rate) VALUES (?, ?, ?)
@@ -60,9 +68,5 @@ func (tx *Tx) SaveRates(ctx context.Context, rates []Rate, fetched RateRange) er
 		}
 	}
 
-	return tx.exec(ctx, `
-		INSERT INTO exchange_rate_ranges (currency, first_on, last_on) VALUES (?, ?, ?)
-		ON CONFLICT(currency) DO UPDATE SET
-			first_on = min(first_on, excluded.first_on), last_on = max(last_on, excluded.last_on)`,
-		fetched.Currency, fetched.First, fetched.Last)
+	return nil
 }

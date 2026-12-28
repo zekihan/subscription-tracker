@@ -5,6 +5,7 @@ package tracker
 
 import (
 	"errors"
+	"strconv"
 
 	"github.com/oklog/ulid/v2"
 
@@ -70,6 +71,10 @@ func parseDate(field, text string) (date.Date, error) {
 	parsed, err := date.Parse(text)
 	if err != nil {
 		return 0, invalid(field, err.Error())
+	}
+
+	if parsed < date.Of(date.FirstInput, 1, 1) {
+		return 0, invalid(field, "must not be before "+strconv.Itoa(date.FirstInput))
 	}
 
 	return parsed, nil

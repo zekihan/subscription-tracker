@@ -104,4 +104,6 @@ var Migrations = []string{
 	` + oidcauth.Migration,
 	`ALTER TABLE changes ADD COLUMN request TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE charges ADD COLUMN version_of TEXT;`,
+	// Which days are known follows from the rates.
+	`DROP TABLE exchange_rate_ranges;`,
 }

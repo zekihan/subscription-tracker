@@ -400,10 +400,8 @@ func loadRates(ctx context.Context, tx *store.Tx, today date.Date) (*rateTable, 
 
 // On returns the rate of a day, or the last one from the 7 days before it.
 func (table *rateTable) On(currency string, on date.Date) *big.Rat {
-	const oldest = 7
-
 	rate := table.last(currency, on)
-	if rate == nil || on.Sub(rate.Date) > oldest {
+	if rate == nil || on.Sub(rate.Date) > store.RateAge {
 		return nil
 	}
 

@@ -19,6 +19,8 @@ import (
 
 // service answers like the Frankfurter API, up to a last day.
 type service struct {
+	// Without holds days that the service has no rate for.
+	without  func(on date.Date) bool
 	requests []url.Values
 	status   int
 	last     date.Date
@@ -40,6 +42,10 @@ func (api *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rows := []string{}
 
 	for on := from; on <= min(to, api.last) && !api.empty; on++ {
+		if api.without != nil && api.without(on) {
+			continue
+		}
+
 		rows = append(rows, fmt.Sprintf(
 			`{"date":%q,"base":%q,"quote":"TRY","rate":%d.%02d}`,
 			on,
@@ -100,7 +106,13 @@ func TestUpdateFetchesOnlyWhatIsMissing(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
-	answers := &service{last: day("2026-12-27"), requests: nil, status: 0, empty: false}
+	answers := &service{
+		last:     day("2026-12-27"),
+		requests: nil,
+		status:   0,
+		empty:    false,
+		without:  nil,
+	}
 	fetcher, st := setup(t, answers, &now)
 
 	needs := Needs{}
@@ -167,6 +179,7 @@ func TestUpdateReportsFailures(t *testing.T) {
 		requests: nil,
 		status:   http.StatusUnprocessableEntity,
 		empty:    false,
+		without:  nil,
 	}
 	fetcher, st := setup(t, answers, &now)
 	needs := Needs{"EUR": day("2026-12-01")}
@@ -236,7 +249,13 @@ func TestRunWakes(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
-	answers := &service{last: day("2026-12-28"), requests: nil, status: 0, empty: false}
+	answers := &service{
+		last:     day("2026-12-28"),
+		requests: nil,
+		status:   0,
+		empty:    false,
+		without:  nil,
+	}
 	fetcher, _ := setup(t, answers, &now)
 	asked := make(chan struct{})
 
@@ -256,5 +275,130 @@ func TestRunWakes(t *testing.T) {
 	case <-asked:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Wake did nothing")
+	}
+}
+
+func TestAPastRangeWithoutRatesIsNotCovered(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	today := day("2026-12-28")
+	answers := &service{last: today, requests: nil, status: 0, empty: false, without: nil}
+	fetcher, st := setup(t, answers, &now)
+
+	err := fetcher.Update(t.Context(), Needs{"EUR": day("2026-12-01")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	needs := Needs{"EUR": day("2026-03-01")}
+	answers.empty = true
+
+	if fetcher.Update(t.Context(), needs) == nil {
+		t.Error("an empty answer is no failure")
+	}
+
+	if got := ranges(t, st)["EUR"]; got.First != day("2026-11-24") || got.Last != today {
+		t.Errorf("the rates that were there are %+v", got)
+	}
+
+	// The next run and the next changes leave it alone, but not for good.
+	answers.requests, now = nil, now.Add(time.Hour)
+
+	err = fetcher.Update(t.Context(), needs)
+	if err != nil || len(answers.requests) != 0 {
+		t.Errorf("asked again after an hour: %v, %v", answers.requests, err)
+	}
+
+	if missing := fetcher.Missing(needs, ranges(t, st)); len(missing) != 0 {
+		t.Errorf("a change asks again after an hour: %v", missing)
+	}
+
+	if missing := fetcher.Missing(
+		Needs{"EUR": day("2026-02-01")}, ranges(t, st),
+	); len(missing) != 1 {
+		t.Error("an earlier date isn't asked for")
+	}
+
+	answers.empty, now = false, now.Add(23*time.Hour)
+
+	if missing := fetcher.Missing(needs, ranges(t, st)); len(missing) != 1 {
+		t.Error("it is never asked for again")
+	}
+
+	err = fetcher.Update(t.Context(), needs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ranges(t, st)["EUR"]; got.First != day("2026-02-22") {
+		t.Errorf("then it is there: %+v", got)
+	}
+}
+
+func TestIncompleteAnswers(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, first, last string // The days without a rate.
+		complete          bool
+	}{
+		{"a week without rates", "2026-05-03", "2026-05-09", true},
+		{"eight days", "2026-05-03", "2026-05-10", false},
+		{"across two requests", "2025-12-20", "2026-01-05", false},
+		{"no rates in the beginning", "2020-01-01", "2024-12-31", false},
+		{"only before they are needed", "2020-01-01", "2024-05-31", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+			answers := &service{
+				last: day("2026-12-28"), requests: nil, status: 0, empty: false,
+				without: func(on date.Date) bool {
+					return on >= day(test.first) && on <= day(test.last)
+				},
+			}
+			fetcher, st := setup(t, answers, &now)
+			needs := Needs{"EUR": day("2024-06-01")}
+
+			err := fetcher.Update(t.Context(), needs)
+			if (err == nil) != test.complete {
+				t.Errorf("answered %v", err)
+			}
+
+			covered := ranges(t, st)["EUR"].First <= needs["EUR"]
+			if covered != test.complete {
+				t.Errorf("covered = %v", covered)
+			}
+		})
+	}
+}
+
+func TestADateFromAProgramWithoutOne(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	answers := &service{
+		last: day("2026-12-28"), requests: nil, status: 0, empty: false, without: nil,
+	}
+	fetcher, st := setup(t, answers, &now)
+
+	err := fetcher.Update(t.Context(), Needs{"EUR": day("1970-01-01")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ranges(t, st)["EUR"]; got.First != day("1999-12-25") {
+		t.Errorf("rates from %s on", got.First)
+	}
+
+	if missing := fetcher.Missing(
+		Needs{"EUR": day("1970-01-01")},
+		ranges(t, st),
+	); len(
+		missing,
+	) != 0 {
+		t.Errorf("missing = %v", missing)
 	}
 }

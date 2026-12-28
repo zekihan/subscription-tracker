@@ -35,7 +35,9 @@ const (
 	maxResponse    = 4 << 20
 	daysPerRequest = 365
 	// A day without a rate uses one from the week before it.
-	margin = 7
+	margin = store.RateAge
+	// What the service has no rates for is asked for again after this time.
+	gapRetryAfter = 24 * time.Hour
 	// A rate is always there for this currency, so that a dollar price can be
 	// converted at once and the age of the rates is known from the start.
 	usual = "USD"
@@ -45,7 +47,7 @@ const (
 
 var (
 	errResponse = errors.New("unexpected answer from the exchange rate service")
-	errNoRates  = errors.New("the exchange rate service has no rates")
+	errNoRates  = errors.New("the exchange rate service has no rates for some days")
 )
 
 // Needs says from which day on each currency needs rates.
@@ -62,6 +64,14 @@ func (n Needs) Add(currency string, from date.Date) {
 	}
 }
 
+type gap struct {
+	at   time.Time
+	from date.Date
+}
+
+// earliest is where the rates begin. No date before it is accepted.
+var earliest = date.Of(date.FirstInput, 1, 1)
+
 // Fetcher keeps the stored rates up to date.
 type Fetcher struct {
 	store *store.Store
@@ -70,9 +80,12 @@ type Fetcher struct {
 	zone  *time.Location
 	// Failed is when a currency couldn't be fetched.
 	failed map[string]time.Time
-	wake   chan struct{}
-	url    string
-	mutex  sync.Mutex
+	// Gaps is when the service had no rates for some days, and from when on they
+	// were needed.
+	gaps  map[string]gap
+	wake  chan struct{}
+	url   string
+	mutex sync.Mutex
 }
 
 // New returns a fetcher for an API address.
@@ -81,8 +94,17 @@ func New(st *store.Store, address string, zone *time.Location, now func() time.T
 	client.Timeout = requestTimeout
 
 	return &Fetcher{
-		store: st, http: client, now: now, zone: zone, failed: make(map[string]time.Time),
-		wake: make(chan struct{}, 1), url: strings.TrimRight(address, "/"), mutex: sync.Mutex{},
+		store:  st,
+		http:   client,
+		now:    now,
+		zone:   zone,
+		failed: make(map[string]time.Time),
+		gaps: make(
+			map[string]gap,
+		),
+		wake:  make(chan struct{}, 1),
+		url:   strings.TrimRight(address, "/"),
+		mutex: sync.Mutex{},
 	}
 }
 
@@ -134,13 +156,23 @@ func (fetcher *Fetcher) Missing(needs Needs, ranges map[string]store.RateRange) 
 
 	for currency, from := range needs {
 		known, ok := ranges[currency]
-		if (!ok || from-margin < known.First) &&
+		from = max(from, earliest)
+
+		if (!ok || from < known.First) && !fetcher.hasGap(currency, from) &&
 			fetcher.now().Sub(fetcher.failed[currency]) > retryAfter {
 			missing[currency] = from
 		}
 	}
 
 	return missing
+}
+
+// hasGap reports that the service didn't have these days when it was asked in
+// the last day. The mutex is held.
+func (fetcher *Fetcher) hasGap(currency string, from date.Date) bool {
+	known, ok := fetcher.gaps[currency]
+
+	return ok && from >= known.from && fetcher.now().Sub(known.at) < gapRetryAfter
 }
 
 // Update fetches the rates that are needed and not stored yet.
@@ -172,7 +204,7 @@ func (fetcher *Fetcher) Update(ctx context.Context, needs Needs) error {
 			known = store.RateRange{Currency: currency, First: today + 1, Last: today}
 		}
 
-		err = fetcher.extend(ctx, known, needs[currency]-margin, today)
+		err = fetcher.extend(ctx, known, max(needs[currency], earliest), today)
 
 		fetcher.mutex.Lock()
 
@@ -189,36 +221,91 @@ func (fetcher *Fetcher) Update(ctx context.Context, needs Needs) error {
 	return errors.Join(failed...)
 }
 
-// extend fetches what lies before and after a known range, always next to it
-// so that it stays one range.
+// extend fetches what is missing after and before a known range, a year at a
+// time.
 func (fetcher *Fetcher) extend(
 	ctx context.Context,
 	known store.RateRange,
 	from, today date.Date,
 ) error {
-	for known.Last < today {
+	for newest := known.Last; known.Last < today; {
 		last := min(known.Last+daysPerRequest, today)
 
-		err := fetcher.fetch(ctx, known.Currency, known.Last+1, last)
+		rates, err := fetcher.fetch(ctx, known.Currency, known.Last+1, last)
 		if err != nil {
 			return err
+		}
+
+		for _, rate := range rates {
+			if rate.Date.Sub(newest) > margin+1 {
+				return errNoRates
+			}
+
+			newest = rate.Date
+		}
+
+		// Today's rate can come later in the day.
+		if last.Sub(newest) > margin {
+			return errNoRates
 		}
 
 		known.Last = last
 	}
 
-	for from < known.First {
-		first := max(known.First-daysPerRequest, from)
+	fetcher.mutex.Lock()
+	skip := from >= known.First || fetcher.hasGap(known.Currency, from)
+	fetcher.mutex.Unlock()
 
-		err := fetcher.fetch(ctx, known.Currency, first, known.First-1)
-		if err != nil {
-			return err
-		}
-
-		known.First = first
+	if skip {
+		return nil
 	}
 
+	complete, err := fetcher.extendBack(ctx, known, from)
+	if err != nil {
+		return err
+	}
+
+	fetcher.mutex.Lock()
+	defer fetcher.mutex.Unlock()
+
+	if !complete {
+		fetcher.gaps[known.Currency] = gap{at: fetcher.now(), from: from}
+
+		return errNoRates
+	}
+
+	delete(fetcher.gaps, known.Currency)
+
 	return nil
+}
+
+// extendBack reports whether every day from a day on has a rate now. What the
+// service has is stored in any case.
+func (fetcher *Fetcher) extendBack(
+	ctx context.Context, known store.RateRange, from date.Date,
+) (bool, error) {
+	complete, oldest := true, known.First
+
+	for first := known.First; first > from-margin; {
+		last := first - 1
+		first = max(first-daysPerRequest, from-margin)
+
+		rates, err := fetcher.fetch(ctx, known.Currency, first, last)
+		if err != nil {
+			return false, err
+		}
+
+		if len(rates) == 0 {
+			break // There is nothing from before either.
+		}
+
+		for _, rate := range slices.Backward(rates) {
+			complete = complete && oldest.Sub(rate.Date) <= margin+1
+			oldest = rate.Date
+		}
+	}
+
+	return complete && oldest <= from, nil
 }
 
 type entry struct {
@@ -228,34 +315,25 @@ type entry struct {
 	Rate  json.Number `json:"rate"`
 }
 
-func (fetcher *Fetcher) fetch(ctx context.Context, currency string, first, last date.Date) error {
+// fetch stores the rates that the service has for some days and returns them by
+// date.
+func (fetcher *Fetcher) fetch(
+	ctx context.Context, currency string, first, last date.Date,
+) ([]store.Rate, error) {
 	rates, err := fetcher.request(ctx, currency, first, last)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	fetched := store.RateRange{Currency: currency, First: first, Last: last}
-
-	// Today's rate can come later in the day.
-	if last >= date.In(fetcher.now(), fetcher.zone) {
-		if len(rates) == 0 {
-			if last-first >= margin {
-				return errNoRates
-			}
-
-			return nil
-		}
-
-		fetched.Last = slices.MaxFunc(rates, func(left, right store.Rate) int {
-			return cmp.Compare(left.Date, right.Date)
-		}).Date
-	}
+	slices.SortFunc(rates, func(left, right store.Rate) int {
+		return cmp.Compare(left.Date, right.Date)
+	})
 
 	err = fetcher.store.Write(ctx, func(ctx context.Context, tx *store.Tx) error {
-		return tx.SaveRates(ctx, rates, fetched)
+		return tx.SaveRates(ctx, rates)
 	})
 	if err != nil {
-		return fmt.Errorf("save rates: %w", err)
+		return nil, fmt.Errorf("save rates: %w", err)
 	}
 
 	slog.InfoContext(
@@ -264,7 +342,7 @@ func (fetcher *Fetcher) fetch(ctx context.Context, currency string, first, last 
 		slog.Int("count", len(rates)),
 	)
 
-	return nil
+	return rates, nil
 }
 
 func (fetcher *Fetcher) request(

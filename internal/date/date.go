@@ -24,6 +24,9 @@ const (
 	// FirstYear and LastYear bound the dates that Parse accepts.
 	FirstYear = 1970
 	LastYear  = 2199
+	// FirstInput is the first year that a date from outside can have. A program
+	// without a date sends 1970-01-01.
+	FirstInput = 2000
 
 	monthsPerYear = 12
 	dateLength    = len(time.DateOnly)

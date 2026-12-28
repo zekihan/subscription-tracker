@@ -344,9 +344,7 @@ func TestAMissingBillAtTheRateOfItsDate(t *testing.T) {
 			stored = append(stored, store.Rate{Currency: "USD", Date: on, Rate: rate})
 		}
 
-		return tx.SaveRates(ctx, stored, store.RateRange{
-			Currency: "USD", First: day("2026-09-01"), Last: day("2026-12-28"),
-		})
+		return tx.SaveRates(ctx, stored)
 	})
 	if err != nil {
 		t.Fatal(err)

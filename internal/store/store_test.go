@@ -134,13 +134,13 @@ func TestRates(t *testing.T) {
 			t.Errorf("newest = %v, %v", newest, err)
 		}
 
-		err = tx.SaveRates(ctx, []Rate{{"USD", "50", last}}, RateRange{"USD", last, last})
+		err = tx.SaveRates(ctx, []Rate{{"USD", "50", last}})
 		if err != nil {
 			return err
 		}
 
 		return tx.SaveRates(ctx,
-			[]Rate{{"USD", "49.5", first}, {"USD", "99", last}}, RateRange{"USD", first, first})
+			[]Rate{{"USD", "49.5", first}, {"USD", "99", last}})
 	})
 
 	err := st.Read(t.Context(), func(ctx context.Context, tx *Tx) error {

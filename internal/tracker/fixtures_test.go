@@ -66,9 +66,7 @@ func (source *fakeRates) Update(ctx context.Context, needs rates.Needs) error {
 				rows = append(rows, store.Rate{Currency: currency, Date: on, Rate: rate})
 			}
 
-			err := tx.SaveRates(ctx, rows, store.RateRange{
-				Currency: currency, First: from - 7, Last: last,
-			})
+			err := tx.SaveRates(ctx, rows)
 			if err != nil {
 				return err
 			}
