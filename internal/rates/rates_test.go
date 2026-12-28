@@ -3,6 +3,7 @@ package rates
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,8 +24,10 @@ type service struct {
 	without  func(on date.Date) bool
 	requests []url.Values
 	status   int
-	last     date.Date
-	empty    bool
+	// RetryAfter is sent with a status.
+	retryAfter string
+	last       date.Date
+	empty      bool
 }
 
 func (api *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -32,6 +35,10 @@ func (api *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	api.requests = append(api.requests, query)
 
 	if api.status != 0 {
+		if api.retryAfter != "" {
+			w.Header().Set("Retry-After", api.retryAfter)
+		}
+
 		http.Error(w, `{"status":422}`, api.status)
 
 		return
@@ -109,9 +116,9 @@ func TestUpdateFetchesOnlyWhatIsMissing(t *testing.T) {
 	answers := &service{
 		last:     day("2026-12-27"),
 		requests: nil,
-		status:   0,
-		empty:    false,
-		without:  nil,
+		status:   0, retryAfter: "",
+		empty:   false,
+		without: nil,
 	}
 	fetcher, st := setup(t, answers, &now)
 
@@ -178,8 +185,10 @@ func TestUpdateReportsFailures(t *testing.T) {
 		),
 		requests: nil,
 		status:   http.StatusUnprocessableEntity,
-		empty:    false,
-		without:  nil,
+
+		retryAfter: "",
+		empty:      false,
+		without:    nil,
 	}
 	fetcher, st := setup(t, answers, &now)
 	needs := Needs{"EUR": day("2026-12-01")}
@@ -252,9 +261,9 @@ func TestRunWakes(t *testing.T) {
 	answers := &service{
 		last:     day("2026-12-28"),
 		requests: nil,
-		status:   0,
-		empty:    false,
-		without:  nil,
+		status:   0, retryAfter: "",
+		empty:   false,
+		without: nil,
 	}
 	fetcher, _ := setup(t, answers, &now)
 	asked := make(chan struct{})
@@ -283,7 +292,14 @@ func TestAPastRangeWithoutRatesIsNotCovered(t *testing.T) {
 
 	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
 	today := day("2026-12-28")
-	answers := &service{last: today, requests: nil, status: 0, empty: false, without: nil}
+	answers := &service{
+		last:       today,
+		requests:   nil,
+		status:     0,
+		retryAfter: "",
+		empty:      false,
+		without:    nil,
+	}
 	fetcher, st := setup(t, answers, &now)
 
 	err := fetcher.Update(t.Context(), Needs{"EUR": day("2026-12-01")})
@@ -355,7 +371,7 @@ func TestIncompleteAnswers(t *testing.T) {
 
 			now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
 			answers := &service{
-				last: day("2026-12-28"), requests: nil, status: 0, empty: false,
+				last: day("2026-12-28"), requests: nil, status: 0, retryAfter: "", empty: false,
 				without: func(on date.Date) bool {
 					return on >= day(test.first) && on <= day(test.last)
 				},
@@ -381,7 +397,14 @@ func TestADateFromAProgramWithoutOne(t *testing.T) {
 
 	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
 	answers := &service{
-		last: day("2026-12-28"), requests: nil, status: 0, empty: false, without: nil,
+		last: day(
+			"2026-12-28",
+		),
+		requests:   nil,
+		status:     0,
+		retryAfter: "",
+		empty:      false,
+		without:    nil,
 	}
 	fetcher, st := setup(t, answers, &now)
 
@@ -401,5 +424,105 @@ func TestADateFromAProgramWithoutOne(t *testing.T) {
 		missing,
 	) != 0 {
 		t.Errorf("missing = %v", missing)
+	}
+}
+
+func TestHowLongToWait(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+
+	for header, want := range map[string]time.Duration{
+		"15": 15 * time.Second, "": time.Minute, "soon": time.Minute, "0": time.Second,
+		"-5": time.Second, "7200": 10 * time.Minute,
+		now.Add(90 * time.Second).Format(http.TimeFormat): 90 * time.Second,
+	} {
+		fetcher := New(nil, "", time.UTC, func() time.Time { return now })
+		if got := fetcher.startPause(header); got != want || fetcher.pause() != want {
+			t.Errorf("Retry-After: %q: %s, want %s", header, got, want)
+		}
+	}
+}
+
+func TestAskedTooOften(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	answers := &service{
+		last: day("2026-12-28"), requests: nil, status: http.StatusTooManyRequests,
+		retryAfter: "15", empty: false, without: nil,
+	}
+	fetcher, st := setup(t, answers, &now)
+	needs := Needs{"EUR": day("2016-01-01"), "JPY": day("2016-01-01")}
+
+	// The second time nothing is asked at all.
+	for range 2 {
+		limited, ok := errors.AsType[*limitedError](fetcher.Update(t.Context(), needs))
+		if !ok || limited.wait != 15*time.Second || len(answers.requests) != 1 {
+			t.Fatalf("answered %v after %d requests", limited, len(answers.requests))
+		}
+	}
+
+	// A change that needs these rates is saved without waiting for them.
+	now = now.Add(14 * time.Second)
+
+	missing := fetcher.Missing(needs, ranges(t, st))
+	if len(missing) != 0 {
+		t.Errorf("asks for %v too early", missing)
+	}
+
+	now, answers.status = now.Add(time.Second), 0
+
+	missing = fetcher.Missing(needs, ranges(t, st))
+	if len(missing) != 2 {
+		t.Errorf("then only %v is missing", missing)
+	}
+
+	err := fetcher.Update(t.Context(), needs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missing = fetcher.Missing(needs, ranges(t, st))
+	if len(missing) != 0 {
+		t.Errorf("still missing: %v", missing)
+	}
+}
+
+func TestRunTriesAgainWhenItMay(t *testing.T) {
+	t.Parallel()
+
+	asked := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "{}", http.StatusTooManyRequests)
+
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "tracker.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = st.Close() })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go New(st, server.URL, time.UTC, time.Now).Run(ctx, func(context.Context) (Needs, error) {
+		return Needs{}, nil
+	})
+
+	for range 2 {
+		select {
+		case <-asked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("it isn't tried again")
+		}
 	}
 }

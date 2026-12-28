@@ -327,8 +327,9 @@ date. Each charge is converted and rounded before it is added.
 Daily rates come from version 2 of the [Frankfurter](https://frankfurter.dev) API, which
 has one for every calendar day. Version 1 skips weekends and holidays. The API needs no
 key, one request returns ten years of daily rates, and a request contains only currency
-codes and dates. The server fetches rates at startup, every 6 hours, and when a new currency or
-an earlier date appears. A stored rate never changes.
+codes and dates. The server fetches rates at startup, every 6 hours, and when a new
+currency or an earlier date appears. When the service says that it was asked too often, it
+is asked again after the time it names. A stored rate never changes.
 
 - A day without a rate uses the last one from the 7 days before it.
 - Past days count as fetched only where no more than 7 in a row lack a rate. What the

@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,9 @@ const (
 	retryAfter     = 10 * time.Minute
 	maxResponse    = 4 << 20
 	daysPerRequest = 3650
+	// How long to wait when the service says that it was asked too often: as long
+	// as it says, or else a minute.
+	usualPause, longestPause = time.Minute, 10 * time.Minute
 	// A day without a rate uses one from the week before it.
 	margin = store.RateAge
 	// What the service has no rates for is asked for again after this time.
@@ -50,6 +54,13 @@ var (
 	errResponse = errors.New("unexpected answer from the exchange rate service")
 	errNoRates  = errors.New("the exchange rate service has no rates for some days")
 )
+
+// limitedError is an answer that the service was asked too often.
+type limitedError struct{ wait time.Duration }
+
+func (err *limitedError) Error() string {
+	return "the exchange rate service was asked too often; next request in " + err.wait.String()
+}
 
 // Needs says from which day on each currency needs rates.
 type Needs map[string]date.Date
@@ -83,10 +94,12 @@ type Fetcher struct {
 	failed map[string]time.Time
 	// Gaps is when the service had no rates for some days, and from when on they
 	// were needed.
-	gaps  map[string]gap
-	wake  chan struct{}
-	url   string
-	mutex sync.Mutex
+	gaps map[string]gap
+	// PausedUntil is when the service can be asked again.
+	pausedUntil time.Time
+	wake        chan struct{}
+	url         string
+	mutex       sync.Mutex
 }
 
 // New returns a fetcher for an API address.
@@ -103,9 +116,10 @@ func New(st *store.Store, address string, zone *time.Location, now func() time.T
 		gaps: make(
 			map[string]gap,
 		),
-		wake:  make(chan struct{}, 1),
-		url:   strings.TrimRight(address, "/"),
-		mutex: sync.Mutex{},
+		pausedUntil: time.Time{},
+		wake:        make(chan struct{}, 1),
+		url:         strings.TrimRight(address, "/"),
+		mutex:       sync.Mutex{},
 	}
 }
 
@@ -123,6 +137,9 @@ func (fetcher *Fetcher) Run(ctx context.Context, needs func(context.Context) (Ne
 			slog.ErrorContext(ctx, "Exchange rates were not updated", slog.Any("error", err))
 
 			wait = retryAfter
+			if limited, ok := errors.AsType[*limitedError](err); ok {
+				wait = limited.wait
+			}
 		}
 
 		timer := time.NewTimer(wait)
@@ -148,12 +165,15 @@ func (fetcher *Fetcher) Wake() {
 }
 
 // Missing returns the needs that no stored range covers, except those that
-// failed a moment ago.
+// failed a moment ago. While the service can't be asked there are none.
 func (fetcher *Fetcher) Missing(needs Needs, ranges map[string]store.RateRange) Needs {
 	fetcher.mutex.Lock()
 	defer fetcher.mutex.Unlock()
 
 	missing := make(Needs)
+	if fetcher.now().Before(fetcher.pausedUntil) {
+		return missing
+	}
 
 	for currency, from := range needs {
 		known, ok := ranges[currency]
@@ -206,6 +226,11 @@ func (fetcher *Fetcher) Update(ctx context.Context, needs Needs) error {
 		}
 
 		err = fetcher.extend(ctx, known, max(needs[currency], earliest), today)
+		if _, limited := errors.AsType[*limitedError](err); limited {
+			failed = append(failed, err)
+
+			break // It counts for every currency.
+		}
 
 		fetcher.mutex.Lock()
 
@@ -321,6 +346,10 @@ type entry struct {
 func (fetcher *Fetcher) fetch(
 	ctx context.Context, currency string, first, last date.Date,
 ) ([]store.Rate, error) {
+	if wait := fetcher.pause(); wait > 0 {
+		return nil, &limitedError{wait: wait}
+	}
+
 	rates, err := fetcher.request(ctx, currency, first, last)
 	if err != nil {
 		return nil, err
@@ -346,6 +375,49 @@ func (fetcher *Fetcher) fetch(
 	return rates, nil
 }
 
+// pause returns how long the service can't be asked yet.
+func (fetcher *Fetcher) pause() time.Duration {
+	fetcher.mutex.Lock()
+	defer fetcher.mutex.Unlock()
+
+	return fetcher.pausedUntil.Sub(fetcher.now())
+}
+
+// startPause reads a Retry-After header, in seconds or as a time, and returns
+// how long to wait.
+func (fetcher *Fetcher) startPause(header string) time.Duration {
+	now, wait := fetcher.now(), usualPause
+	seconds, noNumber := strconv.Atoi(header)
+	at, noTime := http.ParseTime(header)
+
+	switch {
+	case noNumber == nil:
+		wait = time.Duration(min(seconds, int(longestPause.Seconds()))) * time.Second
+	case noTime == nil:
+		wait = at.Sub(now)
+	}
+
+	wait = min(max(wait, time.Second), longestPause)
+
+	fetcher.mutex.Lock()
+	defer fetcher.mutex.Unlock()
+
+	fetcher.pausedUntil = now.Add(wait)
+
+	return wait
+}
+
+func (fetcher *Fetcher) refusal(response *http.Response) error {
+	switch response.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusTooManyRequests:
+		return &limitedError{wait: fetcher.startPause(response.Header.Get("Retry-After"))}
+	default:
+		return fmt.Errorf("%w: status %d", errResponse, response.StatusCode)
+	}
+}
+
 func (fetcher *Fetcher) request(
 	ctx context.Context, currency string, first, last date.Date,
 ) ([]store.Rate, error) {
@@ -366,8 +438,9 @@ func (fetcher *Fetcher) request(
 	}
 	defer response.Body.Close()
 
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: status %d", errResponse, response.StatusCode)
+	err = fetcher.refusal(response)
+	if err != nil {
+		return nil, err
 	}
 
 	var entries []entry
