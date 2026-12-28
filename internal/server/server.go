@@ -2,14 +2,14 @@
 package server
 
 import (
-	"encoding/json"
 	"io/fs"
-	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/zekihan/go-commons/metrics"
 	"github.com/zekihan/go-commons/oidcauth"
+
+	"github.com/zekihan/subscription-tracker/internal/tracker"
 )
 
 type Auth interface {
@@ -23,22 +23,23 @@ type Auth interface {
 }
 
 type Options struct {
-	Auth Auth
-	MCP  http.Handler
-	Web  fs.FS
-	Ping func(*http.Request) error
+	Auth    Auth
+	Service *tracker.Service
+	MCP     http.Handler
+	Web     fs.FS
+	Ping    func(*http.Request) error
 }
 
 type Server struct {
-	deps     Options
 	registry *metrics.Registry
+	writes   map[string]tracker.Operation
+	deps     Options
 }
 
-func New(
-	options Options,
-) *Server {
-	return &Server{deps: options, registry: metrics.New()}
+func New(options Options) *Server {
+	return &Server{deps: options, registry: metrics.New(), writes: options.Service.Writes()}
 }
+
 func (srv *Server) MetricsRegistry() *metrics.Registry { return srv.registry }
 
 const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
@@ -85,15 +86,16 @@ func (srv *Server) Handler() http.Handler {
 		)
 	}
 
+	api := srv.deps.Auth.RequireSession(http.HandlerFunc(srv.api))
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 		w.Header().Set("Referrer-Policy", "same-origin")
 
 		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
-			r.Pattern = "/api/*"
-
-			writeError(w, http.StatusNotFound, "not_found", "API route not found.")
+			r.Pattern = apiRoute(r.URL.Path)
+			api.ServeHTTP(w, r)
 
 			return
 		}
@@ -107,22 +109,4 @@ func (srv *Server) Handler() http.Handler {
 
 		mux.ServeHTTP(w, r)
 	})
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-
-	err := json.NewEncoder(w).Encode(value)
-	if err != nil {
-		slog.Error("Encode response", slog.Any("error", err))
-	}
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(
-		w,
-		status,
-		map[string]any{"error": map[string]string{"code": code, "message": message}},
-	)
 }

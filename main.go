@@ -27,6 +27,7 @@ import (
 	"github.com/zekihan/subscription-tracker/internal/rates"
 	"github.com/zekihan/subscription-tracker/internal/server"
 	"github.com/zekihan/subscription-tracker/internal/store"
+	"github.com/zekihan/subscription-tracker/internal/tracker"
 	"github.com/zekihan/subscription-tracker/web"
 )
 
@@ -37,6 +38,9 @@ const (
 
 	rateAgeMetric = "subscription_tracker_exchange_rate_age_seconds"
 )
+
+// fixedTime stops the app's clock. Only the build for the browser tests sets it.
+var fixedTime string
 
 func main() {
 	err := run()
@@ -81,15 +85,22 @@ func run() error {
 		return fmt.Errorf("start: %w", err)
 	}
 
-	fetcher := rates.New(st, cfg.ExchangeRatesURL, zone, time.Now)
+	clock, err := newClock(fixedTime)
+	if err != nil {
+		return err
+	}
+
+	fetcher := rates.New(st, cfg.ExchangeRatesURL, zone, clock)
+	svc := tracker.NewService(st, zone, clock, fetcher)
 
 	srv := server.New(server.Options{
-		Auth: authSvc, MCP: mcp.NewHandler(), Web: webFS,
+		Auth: authSvc, Service: svc, MCP: mcp.NewHandler(svc), Web: webFS,
 		Ping: func(r *http.Request) error { return st.DB().PingContext(r.Context()) },
 	})
 	registry := srv.MetricsRegistry()
 
-	go fetcher.Run(ctx, func(context.Context) (rates.Needs, error) { return rates.Needs{}, nil })
+	go pruneLoop(ctx, svc)
+	go fetcher.Run(ctx, svc.Needs)
 	go reportRateAge(ctx, fetcher, registry)
 
 	if cfg.BackupDir != "" {
@@ -113,6 +124,20 @@ func run() error {
 	}
 
 	return serve(ctx, httpServer)
+}
+
+// newClock returns the clock that decides which day is today.
+func newClock(fixed string) (func() time.Time, error) {
+	if fixed == "" {
+		return time.Now, nil
+	}
+
+	now, err := time.Parse(time.RFC3339, fixed)
+	if err != nil {
+		return nil, fmt.Errorf("parse fixed time: %w", err)
+	}
+
+	return func() time.Time { return now }, nil
 }
 
 func newAuth(
@@ -214,4 +239,22 @@ func serve(ctx context.Context, httpServer *http.Server) error {
 	}
 
 	return nil
+}
+
+func pruneLoop(ctx context.Context, svc *tracker.Service) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+
+	for {
+		err := svc.Prune(ctx)
+		if err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "History pruning failed", slog.Any("error", err))
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
