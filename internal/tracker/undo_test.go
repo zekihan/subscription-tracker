@@ -315,3 +315,25 @@ func TestDatesBefore2000(t *testing.T) {
 	fixture.add("old", `{"name":"Old","amount":"5","interval_unit":"year",
 		"first_charge_on":"2000-01-01"}`)
 }
+
+func TestAnAnswerAboutWhatIsNoLineAnyMore(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","kind":"variable","currency":"TRY","interval_unit":"month",
+		"first_charge_on":"2026-12-01"}`)
+	recorded := fixture.must(OpRecordCharges, `{"id":"{plan}","charges":[
+		{"amount":"100","currency":"TRY","date":"2026-12-01"},
+		{"amount":"120","currency":"TRY","date":"2026-12-03"}]}`)
+	fixture.ids["first"] = at(recorded, "results.0.charge_ids.0").(string)
+	fixture.ids["second"] = at(recorded, "results.1.charge_ids.0").(string)
+
+	corrected := fixture.must(OpUpdateCharge, `{"charge_id":"{second}","source":"statement"}`)
+	fixture.must(OpDecideCharge, `{"charge_id":"{first}","answer":"pair","other_id":"{second}"}`)
+	fixture.must(OpRemoveCharges, `{"charge_ids":["{first}"]}`)
+	fixture.must("undo", `{"change_id":"`+corrected["change_id"].(string)+`"}`)
+	fixture.must(OpDecideCharge, `{"charge_id":"{first}","answer":"add"}`)
+	fixture.check(fixture.must("get_overview", `{}`), map[string]any{
+		"so_far.text": "220,00 TRY", "to_check.len": 0,
+	})
+}

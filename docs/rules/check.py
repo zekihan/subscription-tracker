@@ -999,6 +999,20 @@ record(s, x)
 decide(s, r, "pair", x)
 correct(s, r, amount=9000)
 eq("one line has one partner", (decide(s, r, "add"), month(s, 2026, 12)), ("counted", 22000))
+s = plan(V, None, "TRY", D(2026, 12, 1))
+r, x = receipt(D(2026, 12, 1), 10000, "TRY"), receipt(D(2026, 12, 3), 12000, "TRY")
+record(s, r)
+record(s, x)
+x = correct(s, x, source="statement")
+eq("the owner pairs them", decide(s, r, "pair", x), "counted")
+remove(r)
+correct(s, x, source="receipt")
+decide(s, r, "add")
+eq(
+    "a pair is one receipt and one line, whatever was answered before",
+    (sorted((c.receipt.amount, c.line) for c in s.charges()), month(s, 2026, 12)),
+    ([(10000, None), (12000, None)], 22000),
+)
 s = plan(F, 10000, "TRY", D(2026, 12, 1))
 r = receipt(D(2026, 12, 1), 10000, "TRY", "extra")
 for entry in (receipt(D(2026, 12, 1), 10000, "TRY"), r, receipt(D(2026, 12, 2), 10000, "TRY", "extra")):

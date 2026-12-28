@@ -271,7 +271,9 @@ class Subscription:
         charges, used = [], set()
         for r in receipts:
             x = r.pair_with or next((x for x in lines if x.pair_with is r), None)
-            if x and not x.removed and id(x) not in used:
+            # An answer from before a correction can name what isn't a line any more.
+            real = x and x.source == "statement" and x.refund() == r.refund()
+            if real and not x.removed and id(x) not in used:
                 charges.append(Charge(r, x, mails[id(r)][1:]))
                 used |= {id(r), id(x)}
         fits = sorted(

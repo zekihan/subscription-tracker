@@ -245,6 +245,9 @@ then on:
 
 A receipt that is removed takes its repeats with it.
 
+A `pair` only counts while it is one receipt and one statement line of the same direction.
+When a correction or an undo makes it something else, each of the two is looked at alone.
+
 An entry with the same source, kind, date, amount and currency as a recorded one isn't
 stored again, also when that one was removed or corrected. If only the new one has the
 foreign amount that the statement prints, it is filled in. If both have one and they

@@ -169,8 +169,10 @@ func (sub *Subscription) pair(receipts, lines []*Record, mails map[*Record][]*Re
 	}
 
 	for _, receipt := range receipts {
-		// A line has one partner.
-		if line := sub.answered(receipt, lines); line != nil && !line.Removed() && !used[line] {
+		// A line has one partner. An answer from before a correction can name
+		// what isn't a line any more.
+		if line := sub.answered(receipt, lines); line != nil && !line.Removed() && !used[line] &&
+			line.Source == Statement && line.refund() == receipt.refund() {
 			join(receipt, line)
 		}
 	}
