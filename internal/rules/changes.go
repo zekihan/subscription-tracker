@@ -282,7 +282,7 @@ func (sub *Subscription) ChangePrice(
 		price.First = start
 	}
 
-	price.fixDay()
+	price.FixDay()
 
 	if stop, ends := sub.Stop(base); ends && *stop <= price.First {
 		return nil, false, ErrResumeInstead
@@ -317,9 +317,9 @@ func (sub *Subscription) ChangePrice(
 	return &price, true, nil
 }
 
-// fixDay gives a month or year interval a billing day, and takes it from the
+// FixDay gives a month or year interval a billing day, and takes it from the
 // others.
-func (price *Price) fixDay() {
+func (price *Price) FixDay() {
 	switch {
 	case price.months() == 0:
 		price.Day = 0
@@ -508,7 +508,7 @@ func (sub *Subscription) Resume(
 	price.ID, price.First, price.Resumes, price.Day = newID(), on, true, 0
 	terms(&price)
 
-	price.fixDay()
+	price.FixDay()
 
 	sub.Prices = append(
 		slices.DeleteFunc(slices.Clone(sub.Prices), func(p *Price) bool { return p.First >= on }),
