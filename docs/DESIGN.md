@@ -337,6 +337,7 @@ is asked again after the time it names. A stored rate never changes.
 - A day without a rate uses the last one from the 7 days before it.
 - Past days count as fetched only where no more than 7 in a row lack a rate. What the
   service answers beside that is stored, and it is asked for the rest again a day later.
+  Missing newest days don't keep it from asking for older ones.
 - No date before 2000 is accepted. A program without a date sends 1970-01-01.
 - If there is none in those 7 days, the rate hasn't been fetched yet. The charge is then
   shown in its own currency beside the TRY total and named as not converted. No past

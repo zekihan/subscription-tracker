@@ -526,3 +526,51 @@ func TestRunTriesAgainWhenItMay(t *testing.T) {
 		}
 	}
 }
+
+func TestOlderRatesWhileTheNewestAreMissing(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 1, 9, 0, 0, 0, time.UTC)
+	answers := &service{
+		last: day("2026-12-01"), requests: nil, status: 0, retryAfter: "", empty: false,
+		without: nil,
+	}
+	fetcher, st := setup(t, answers, &now)
+
+	err := fetcher.Update(t.Context(), Needs{"USD": day("2026-11-01")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now, answers.requests = now.Add(27*24*time.Hour), nil
+	needs := Needs{"USD": day("2024-03-01")}
+
+	if fetcher.Update(t.Context(), needs) == nil {
+		t.Error("four weeks without rates are no failure")
+	}
+
+	if got := ranges(t, st)["USD"]; got.First != day("2024-02-23") ||
+		got.Last != day("2026-12-01") || len(answers.requests) != 2 {
+		t.Errorf("%+v after %d requests", got, len(answers.requests))
+	}
+
+	// The newest days are asked for again a day later.
+	for _, step := range []struct {
+		after    time.Duration
+		requests int
+	}{{time.Hour, 0}, {23 * time.Hour, 1}} {
+		now, answers.requests = now.Add(step.after), nil
+
+		err = fetcher.Update(t.Context(), needs)
+		if (err != nil) != (step.requests > 0) || len(answers.requests) != step.requests {
+			t.Errorf("%s later: %v after %d requests", step.after, err, len(answers.requests))
+		}
+	}
+
+	now, answers.last = now.Add(24*time.Hour), day("2026-12-30")
+
+	err = fetcher.Update(t.Context(), needs)
+	if got := ranges(t, st)["USD"]; err != nil || got.Last != day("2026-12-30") {
+		t.Errorf("then they are there: %+v, %v", got, err)
+	}
+}

@@ -95,6 +95,8 @@ type Fetcher struct {
 	// Gaps is when the service had no rates for some days, and from when on they
 	// were needed.
 	gaps map[string]gap
+	// Behind is when the service didn't have the newest days.
+	behind map[string]time.Time
 	// PausedUntil is when the service can be asked again.
 	pausedUntil time.Time
 	wake        chan struct{}
@@ -116,6 +118,7 @@ func New(st *store.Store, address string, zone *time.Location, now func() time.T
 		gaps: make(
 			map[string]gap,
 		),
+		behind:      make(map[string]time.Time),
 		pausedUntil: time.Time{},
 		wake:        make(chan struct{}, 1),
 		url:         strings.TrimRight(address, "/"),
@@ -248,42 +251,39 @@ func (fetcher *Fetcher) Update(ctx context.Context, needs Needs) error {
 }
 
 // extend fetches what is missing after and before a known range, ten years at a
-// time.
+// time. Days that the service doesn't have don't stand in the way of others.
 func (fetcher *Fetcher) extend(
 	ctx context.Context,
 	known store.RateRange,
 	from, today date.Date,
 ) error {
-	for newest := known.Last; known.Last < today; {
-		last := min(known.Last+daysPerRequest, today)
+	fetcher.mutex.Lock()
+	behind := fetcher.now().Sub(fetcher.behind[known.Currency]) < gapRetryAfter
+	covered := from >= known.First || fetcher.hasGap(known.Currency, from)
+	fetcher.mutex.Unlock()
 
-		rates, err := fetcher.fetch(ctx, known.Currency, known.Last+1, last)
+	var missing error
+
+	if !behind {
+		complete, err := fetcher.extendForward(ctx, known, today)
 		if err != nil {
 			return err
 		}
 
-		for _, rate := range rates {
-			if rate.Date.Sub(newest) > margin+1 {
-				return errNoRates
-			}
+		fetcher.mutex.Lock()
 
-			newest = rate.Date
+		if complete {
+			delete(fetcher.behind, known.Currency)
+		} else {
+			fetcher.behind[known.Currency] = fetcher.now()
+			missing = errNoRates
 		}
 
-		// Today's rate can come later in the day.
-		if last.Sub(newest) > margin {
-			return errNoRates
-		}
-
-		known.Last = last
+		fetcher.mutex.Unlock()
 	}
 
-	fetcher.mutex.Lock()
-	skip := from >= known.First || fetcher.hasGap(known.Currency, from)
-	fetcher.mutex.Unlock()
-
-	if skip {
-		return nil
+	if covered {
+		return missing
 	}
 
 	complete, err := fetcher.extendBack(ctx, known, from)
@@ -302,7 +302,32 @@ func (fetcher *Fetcher) extend(
 
 	delete(fetcher.gaps, known.Currency)
 
-	return nil
+	return missing
+}
+
+// extendForward reports whether every day up to today has a rate now. Today's
+// can come later in the day.
+func (fetcher *Fetcher) extendForward(
+	ctx context.Context, known store.RateRange, today date.Date,
+) (bool, error) {
+	complete, newest := true, known.Last
+
+	for last := known.Last; last < today; {
+		first := last + 1
+		last = min(last+daysPerRequest, today)
+
+		rates, err := fetcher.fetch(ctx, known.Currency, first, last)
+		if err != nil {
+			return false, err
+		}
+
+		for _, rate := range rates {
+			complete = complete && rate.Date.Sub(newest) <= margin+1
+			newest = rate.Date
+		}
+	}
+
+	return complete && today.Sub(newest) <= margin, nil
 }
 
 // extendBack reports whether every day from a day on has a rate now. What the
