@@ -87,7 +87,7 @@ test("signing out clears every tab and the stored copy", async ({ page, context,
   await openTab(page, "Settings");
   await page.getByTestId("sign-out").click();
   await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
-  await other.reload();
+  await expect(other.getByText("Netflix")).toHaveCount(0);
   await expect(other.getByRole("link", { name: "Sign in" })).toBeVisible();
   await context.setOffline(true);
   await other.reload();
@@ -105,4 +105,44 @@ test("deletes the copy when the session has ended on the server", async ({ page,
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText("there is no copy on this device yet")).toBeVisible();
+});
+
+test("other tabs hide everything while a sign-out can't reach the server", async ({ page, context, signIn }) => {
+  await signIn();
+  await addExample(page);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(row(other, "Netflix")).toBeVisible();
+  await context.route("**/auth/logout", route => route.abort("connectionreset"));
+  await openTab(page, "Settings");
+  await page.getByTestId("sign-out").click();
+  for (const tab of [page, other]) {
+    await expect(tab.getByTestId("logout-pending")).toBeVisible();
+    await expect(tab.getByText("Netflix")).toHaveCount(0);
+  }
+  await context.unroute("**/auth/logout");
+  await other.getByRole("button", { name: "Retry sign-out" }).click();
+  for (const tab of [page, other]) await expect(tab.getByRole("link", { name: "Sign in" })).toBeVisible();
+});
+
+test("goes on with the second step of an answer that was lost", async ({ page, signIn }) => {
+  await signIn();
+  await change(page, "add_subscription", {
+    name: "Water", kind: "variable", currency: "TRY", interval_unit: "month", first_charge_on: "2026-11-20",
+  });
+  await page.reload();
+  const list = page.getByTestId("to-check");
+  await list.getByRole("button", { name: "No bill" }).click();
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  await expect(list).toBeVisible();
+  // Neither the first nor the second step gets an answer at once.
+  const lose = [true, false, true, false];
+  await page.route("**/api/ops", route => lose.shift() ? route.abort("connectionreset") : route.continue());
+  await list.getByRole("button", { name: "No bill" }).click();
+  const retry = page.getByRole("dialog").getByRole("button", { name: "Try again" });
+  await retry.click();
+  await expect.poll(() => lose.length).toBe(1);
+  await retry.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(list).toHaveCount(0);
 });

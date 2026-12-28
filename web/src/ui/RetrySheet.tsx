@@ -1,24 +1,23 @@
 import { useState } from "react";
 import type React from "react";
-import { getStore } from "../data/index.ts";
-import type { Op } from "../data/index.ts";
-import { report, Sheet, useApp } from "./shared.tsx";
+import { send, Sheet, useApp } from "./shared.tsx";
+import type { Step } from "./shared.tsx";
 
-/** Asks again for the answer to a change that was sent without a form. */
-export function RetrySheet({ op, done }: { op: Op; done: string }): React.JSX.Element {
+/** Asks again for the answer to a change that was sent without a form, and goes on from there. */
+export function RetrySheet({ step }: { step: Step }): React.JSX.Element {
   const { close } = useApp();
+  const [current, setCurrent] = useState(step);
   const [busy, setBusy] = useState(false);
-  const store = getStore();
 
   async function retry(): Promise<void> {
     setBusy(true);
-    try {
-      const response = await store.change(op);
+    const left = await send(current);
+    if (!left) {
       close();
-      report(response, done);
-    } catch {
-      setBusy(false);
+      return;
     }
+    setCurrent(left);
+    setBusy(false);
   }
 
   return (

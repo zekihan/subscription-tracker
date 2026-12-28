@@ -37,6 +37,14 @@ export interface MonthTotal {
   scheduledLines: MonthLine[];
   missing: { name: string; id: string; about: Money | null }[];
   notConverted: Record<string, number>;
+  /** Still due, with an amount or a rate that isn't known. */
+  dueUnknown: Named[];
+  dueNotConverted: Record<string, number>;
+}
+
+/** Whether anything is still due in a month, also when its amount isn't known. */
+export function isDue(total: MonthTotal): boolean {
+  return total.scheduled > 0 || total.dueUnknown.length > 0 || Object.keys(total.dueNotConverted).length > 0;
 }
 
 function add(lines: MonthLine[], sub: Subscription, minor: number, estimated: boolean, every: string): void {
@@ -54,10 +62,11 @@ function add(lines: MonthLine[], sub: Subscription, minor: number, estimated: bo
 export function monthTotals(subs: Subscription[], first: string, count: number): MonthTotal[] {
   const totals = Array.from({ length: count }, (_, index): MonthTotal => ({
     month: addMonths(first, index), actual: 0, scheduled: 0, actualLines: [], scheduledLines: [], missing: [], notConverted: {},
+    dueUnknown: [], dueNotConverted: {},
   }));
   const byMonth = new Map(totals.map(total => [total.month, total]));
-  const unconverted = (total: MonthTotal, amount: Money | null, sign: number) => {
-    if (amount) total.notConverted[amount.currency] = (total.notConverted[amount.currency] ?? 0) + sign * amount.minor;
+  const unconverted = (amounts: Record<string, number>, amount: Money, sign: number) => {
+    amounts[amount.currency] = (amounts[amount.currency] ?? 0) + sign * amount.minor;
   };
 
   for (const sub of subs) {
@@ -69,7 +78,7 @@ export function monthTotals(subs: Subscription[], first: string, count: number):
         total.actual += charge.cost.minor;
         add(total.actualLines, sub, charge.cost.minor, false, every);
       } else {
-        unconverted(total, charge.amount, charge.kind === "refund" ? -1 : 1);
+        unconverted(total.notConverted, charge.amount, charge.kind === "refund" ? -1 : 1);
       }
     }
     for (const coming of sub.scheduled) {
@@ -78,8 +87,10 @@ export function monthTotals(subs: Subscription[], first: string, count: number):
       if (coming.cost) {
         total.scheduled += coming.cost.minor;
         add(total.scheduledLines, sub, coming.cost.minor, coming.estimated, every);
-      } else {
-        unconverted(total, coming.amount, 1);
+      } else if (coming.amount) {
+        unconverted(total.dueNotConverted, coming.amount, 1);
+      } else if (!total.dueUnknown.some(({ id }) => id === sub.id)) {
+        total.dueUnknown.push({ id: sub.id, name: sub.name });
       }
     }
     for (const missing of sub.missing) {
@@ -110,13 +121,14 @@ export function firstMonth(snapshot: Snapshot): string {
     .reduce((first, month) => (month < first ? month : first), monthOf(snapshot.today));
 }
 
-/** Round numbers for the axis, from 0 to at least the highest value. */
-export function axisTicks(highest: number): number[] {
-  if (highest <= 0) return [0, 10000];
-  const rough = highest / 3;
+/** Round numbers for the axis, from the lowest value or 0 to at least the highest one. */
+export function axisTicks(highest: number, lowest = 0): number[] {
+  if (highest <= 0 && lowest >= 0) return [0, 10000];
+  const rough = (Math.max(0, highest) - Math.min(0, lowest)) / 3;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 2.5, 5, 10].map(factor => factor * power).find(value => value >= rough) ?? 10 * power;
   const ticks = [0];
   while (ticks[ticks.length - 1] < highest) ticks.push(ticks.length * step);
+  while (ticks[0] > lowest) ticks.unshift(ticks[0] - step);
   return ticks;
 }

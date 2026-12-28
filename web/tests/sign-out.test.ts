@@ -8,6 +8,11 @@ import { clearLocal, openTrackerDB, readLocal, readPendingLogout, writeLocal } f
 import { gateFor, Store } from "../src/data/store.ts";
 import { emptySnapshot } from "./fixtures.ts";
 
+// These tabs are suspended while another one signs out, so they don't hear of
+// it and have to look at the stored state. e2e/tests/offline.spec.ts has tabs
+// that do hear of it.
+Reflect.deleteProperty(globalThis, "BroadcastChannel");
+
 function signal() {
   let resolve!: () => void;
   const promise = new Promise<void>(done => { resolve = done; });

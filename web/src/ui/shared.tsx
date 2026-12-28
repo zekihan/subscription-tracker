@@ -172,6 +172,31 @@ export function report({ ok, result, error }: Pick<OpResponse, "ok" | "result" |
   else store.pushToast("It was like that already.");
 }
 
+/** A change that needs no form, and what may have to follow it. */
+export interface Step {
+  op: Op;
+  done: string;
+  next?: (result: OpResult) => { type: string; input: object } | undefined;
+}
+
+/** Sends a change and what follows it. Returns the one that got no answer, or null. */
+export async function send(step: Step): Promise<Step | null> {
+  for (let current = step; ;) {
+    let response: OpResponse;
+    try {
+      response = await getStore().change(current.op);
+    } catch {
+      return current;
+    }
+    const more = response.ok && response.result ? current.next?.(response.result) : undefined;
+    if (!more) {
+      report(response, step.done);
+      return null;
+    }
+    current = { op: newOp(more.type, more.input), done: step.done };
+  }
+}
+
 /** Closes the sheet and says what happened, with an Undo. */
 export function useDone(): (message: string, result: OpResult) => void {
   const { close } = useApp();

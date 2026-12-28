@@ -24,6 +24,12 @@ export interface StoreState {
 
 const TOAST_MS = 6000;
 
+/** What one tab tells the others: a sign-out began or is finished, or the session has ended. */
+interface TabMessage {
+  type: "signing-out" | "signed-out";
+  generation?: number;
+}
+
 export class Store {
   private dbPromise: Promise<TrackerDB> | null = null;
   private state: StoreState;
@@ -42,6 +48,7 @@ export class Store {
   private lastToastId = 0;
   private generation: number | undefined;
   // Requests are numbered as they start, so that a slow answer never replaces a later one.
+  private tabs: BroadcastChannel | null = null;
   private started = 0;
   private shown = 0;
 
@@ -58,6 +65,8 @@ export class Store {
       toasts: [],
     };
     if (typeof window !== "undefined") {
+      if (typeof BroadcastChannel !== "undefined") this.tabs = new BroadcastChannel("subscription-tracker");
+      if (this.tabs) this.tabs.onmessage = ({ data }: MessageEvent<TabMessage>) => this.hear(data);
       window.addEventListener("online", () => this.handleOnline());
       window.addEventListener("offline", () => this.setState({ online: false }));
       document.addEventListener("visibilitychange", () => {
@@ -162,7 +171,9 @@ export class Store {
       return;
     }
     this.shown = number;
-    this.setState({ snapshot });
+    // Another tab may have stored something newer than this answer.
+    const newest = local?.snapshot ?? snapshot;
+    if (!this.state.snapshot || this.state.snapshot.generated_at <= newest.generated_at) this.setState({ snapshot: newest });
   }
 
   async startup(): Promise<void> {
@@ -180,6 +191,17 @@ export class Store {
     }
     this.backoffMs = 1000;
     void this.refresh();
+  }
+
+  private tell(type: TabMessage["type"]): void {
+    this.tabs?.postMessage({ type, generation: this.generation } satisfies TabMessage);
+  }
+
+  /** Follows a sign-out in another tab at once, unless this tab has a newer session. */
+  private hear({ type, generation }: TabMessage): void {
+    if (this.generation !== undefined && generation !== undefined && generation < this.generation) return;
+    if (type === "signing-out") this.enterPendingLogout(false);
+    else this.setState({ signedOut: true, logoutPending: false, snapshot: null, toasts: [] });
   }
 
   /** Loads everything again. */
@@ -228,6 +250,7 @@ export class Store {
     if (!(error instanceof ApiError) || error.status !== 401) return false;
     const generation = this.generation;
     this.setState({ signedOut: true, snapshot: null, toasts: [] });
+    this.tell("signed-out");
     try {
       await clearLocal(await this.db(), { expectedGeneration: generation });
     } catch {
@@ -271,6 +294,7 @@ export class Store {
 
   async signOut(): Promise<void> {
     this.enterPendingLogout(false);
+    this.tell("signing-out");
     // The purge is retried with the logout until it is confirmed.
     this.purgePending = true;
     this.purgeGeneration = this.generation;
@@ -326,6 +350,7 @@ export class Store {
     }
     this.logoutBackoffMs = 1000;
     this.setState({ logoutPending: false });
+    this.tell("signed-out");
   }
 
   private async runLogout(): Promise<void> {

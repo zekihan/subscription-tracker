@@ -242,3 +242,72 @@ test("says no bill again after it was undone", async ({ page, signIn }) => {
   await list.getByRole("button", { name: "No bill" }).click();
   await expect(list).toHaveCount(0);
 });
+
+test("an open form writes nothing back over a newer correction", async ({ page, signIn }) => {
+  await signIn();
+  const ids = await addExample(page);
+  const spotify = async () => (await snapshot(page)).subscriptions.find(sub => sub.id === ids.Spotify)!;
+
+  await page.goto(`/subscriptions/${ids.Spotify}`);
+  await page.getByRole("button", { name: /^Since 5 June/ }).click();
+  await change(page, "update_price", { price_id: (await spotify()).price.id, amount: "109.90" });
+  await page.getByRole("dialog").getByRole("button", { name: "Yearly" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Correct" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect((await spotify()).price).toMatchObject({ amount: { minor: 10990 }, interval_unit: "year" });
+
+  await page.goto(`/subscriptions/${ids.AWS}`);
+  await page.getByTestId("charges").getByRole("button", { name: /^3 December/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^3 December/ }).click();
+  const bill = (await snapshot(page)).subscriptions.find(sub => sub.id === ids.AWS)!.charges[0].receipt!;
+  await change(page, "update_charge", { charge_id: bill.id, amount: "4.90" });
+  await page.getByRole("dialog").getByText("More", { exact: true }).click();
+  await page.getByLabel("Note").fill("two servers");
+  await page.getByRole("dialog").getByRole("button", { name: "Correct" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect((await snapshot(page)).subscriptions.find(sub => sub.id === ids.AWS)!.charges[0].receipt)
+    .toMatchObject({ amount: { minor: 490 }, note: "two servers" });
+
+  await page.goto("/payment-methods");
+  await page.getByRole("button", { name: "Edit" }).click();
+  const [card] = (await snapshot(page)).payment_methods;
+  await change(page, "save_payment_method", { id: card.id, expires: "2031-01" });
+  await page.getByRole("dialog").getByLabel("Name").fill("Old card");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Old card 1234")).toBeVisible();
+  expect((await snapshot(page)).payment_methods[0]).toMatchObject({ name: "Old card", expires: "2031-01" });
+});
+
+test("names what is due without a known amount, and draws a month below zero", async ({ page, signIn }) => {
+  await signIn();
+  await change(page, "add_subscription", {
+    name: "Water", kind: "variable", currency: "TRY", interval_unit: "month", first_charge_on: "2026-12-30",
+  });
+  // No rate is known for this one.
+  await change(page, "add_subscription", {
+    name: "Paper", amount: "5", currency: "GBP", interval_unit: "month", first_charge_on: "2026-12-31",
+  });
+  const { subscription } = await change(page, "add_subscription", {
+    name: "Hotel", amount: "100", interval_unit: "year", first_charge_on: "2026-10-05",
+  });
+  await change(page, "record_charges", { id: subscription!.id, charges: [
+    { source: "statement", kind: "refund", date: "2026-11-10", amount: "300", currency: "TRY" },
+  ] });
+  await page.reload();
+  const soFar = page.getByTestId("so-far");
+  await expect(soFar).toContainText("Water still due, amount unknown");
+  await expect(soFar).toContainText("£5,00 still due, not converted yet");
+  await expect(soFar).not.toContainText("nothing more due");
+
+  await openTab(page, "Costs");
+  const month = page.getByTestId("month");
+  await expect(month).toContainText("Water, still dueunknown");
+  await expect(month).toContainText("Still due, not converted yet£5,00");
+  const november = page.getByRole("button", { name: /^November 2026, actual -₺300,00/ });
+  await november.click();
+  await expect(month).toContainText("Total-₺300,00");
+  const bar = await page.locator(".col", { has: november }).locator("path.b").boundingBox();
+  const zero = await page.locator("svg.plot g", { has: page.getByText("0", { exact: true }) }).locator("line").boundingBox();
+  expect(bar!.height).toBeGreaterThan(10);
+  expect(Math.abs(bar!.y - zero!.y)).toBeLessThan(2);
+});

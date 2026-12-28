@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import type React from "react";
 import { allMembers, allTags } from "../data/costs.ts";
 import { longDate, nearDate } from "../data/dates.ts";
-import { getStore } from "../data/index.ts";
+import { edited, getStore } from "../data/index.ts";
 import { formatMoney } from "../data/amounts.ts";
-import { BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PriceAmount, readPrice, useAmountReader } from "./fields.tsx";
+import { BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PriceAmount, readNewPrice, readPrice, useAmountReader } from "./fields.tsx";
 import type { PriceDraft } from "./fields.tsx";
 import { navigate } from "./route.ts";
 import { Field, SaveForm, Sheet, splitNames, useApp, useDone, useSave } from "./shared.tsx";
@@ -189,10 +189,7 @@ export function EditSheet({ sub }: { sub: Subscription }): React.JSX.Element {
       form.setError(error || "Enter a name.");
       return;
     }
-    // Only what was edited, so that nothing else that is stored is written again.
-    const before = readDetails(stored).fields;
-    const edited = Object.fromEntries(Object.entries(fields).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
-    void form.save("update_subscription", { id: sub.id, ...(name === sub.name ? {} : { name }), ...edited }, result => done(`${name.trim()} saved`, result));
+    void form.save("update_subscription", { id: sub.id, ...edited({ name, ...fields }, { name: sub.name, ...readDetails(stored).fields }) }, result => done(`${name.trim()} saved`, result));
   }
 
   return (
@@ -209,11 +206,12 @@ export function EndSheet({ sub }: { sub: Subscription }): React.JSX.Element {
   const { snapshot } = useApp();
   const form = useSave();
   const done = useDone();
-  const [on, setOn] = useState(sub.status === "ending" || sub.status === "ended" ? sub.ends_on ?? "" : "");
+  const [stored] = useState(sub.status === "ending" || sub.status === "ended" ? sub.ends_on ?? "" : "");
+  const [on, setOn] = useState(stored);
   const correcting = sub.ends_on !== null;
 
   function submit(): void {
-    void form.save("end_subscription", { id: sub.id, ...(on ? { ends_on: on } : {}) }, result => {
+    void form.save("end_subscription", { id: sub.id, ...(on && on !== stored ? { ends_on: on } : {}) }, result => {
       const still = result.still_charged ?? [];
       const dates = joined(still.map(line => `${line.cost ? formatMoney(line.cost) : "a charge"} on ${nearDate(line.date, snapshot.today)}`));
       const verb = (result.ends_on ?? "") > snapshot.today ? "ends" : "ended";
@@ -257,10 +255,7 @@ export function ResumeSheet({ sub }: { sub: Subscription }): React.JSX.Element {
         result => done(`${sub.name} goes on`, result));
       return;
     }
-    const kept = !draft.amount.trim() && draft.kind === sub.price.kind && draft.currency === sub.price.currency;
-    const { fields, error } = kept
-      ? { fields: { interval_unit: draft.unit, interval_count: Number(draft.count) }, error: "" }
-      : readPrice(draft, read);
+    const { fields, error } = readNewPrice(draft, sub.price, read);
     if (error || !draft.first) {
       form.setError(error || "Enter the date.");
       return;

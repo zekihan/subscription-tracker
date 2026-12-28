@@ -2,7 +2,11 @@ import { useState } from "react";
 import type React from "react";
 import { editable as editableAmount } from "../data/amounts.ts";
 import { longDate } from "../data/dates.ts";
-import { BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PriceAmount, readPrice, useAmountReader } from "./fields.tsx";
+import { edited } from "../data/index.ts";
+import {
+  BillingDayField, billingDayOf, draftOf, IntervalField, KindField, PRICE_PARTS, PriceAmount, readNewPrice, readPrice, useAmountReader,
+} from "./fields.tsx";
+import type { PriceDraft } from "./fields.tsx";
 import { Field, SaveForm, Sheet, useApp, useDone, useSave } from "./shared.tsx";
 import { priceText } from "./text.ts";
 import type { Money, Price, Subscription } from "../types.ts";
@@ -21,12 +25,9 @@ export function ChangePriceSheet({ sub, from, amount }: { sub: Subscription; fro
   const patch = (change: Partial<typeof draft>) => setDraft({ ...draft, ...change });
 
   function submit(): void {
-    const { fields, error } = readPrice(
-      moves && !draft.amount.trim() && draft.currency === sub.price.currency && draft.kind === sub.price.kind
-        ? { ...draft, amount: editableAmount(sub.price.amount) } : draft, read,
-    );
-    if (error || !draft.first) {
-      form.setError(error || "Enter the date.");
+    const { fields, error } = readNewPrice(draft, sub.price, read);
+    if (error || !draft.first || (!moves && Object.keys(fields).length === 0)) {
+      form.setError(error || (draft.first ? "Enter the new amount." : "Enter the date."));
       return;
     }
     void form.save("change_price", {
@@ -57,12 +58,17 @@ export function ChangePriceSheet({ sub, from, amount }: { sub: Subscription; fro
   );
 }
 
+function all(draft: PriceDraft, fields: Record<string, unknown>): Record<string, unknown> {
+  return { amount: null, ...fields, first_charge_on: draft.first, ...billingDayOf(draft) };
+}
+
 export function EditPriceSheet({ sub, price }: { sub: Subscription; price: Price }): React.JSX.Element {
   const { snapshot, editable } = useApp();
   const form = useSave();
   const done = useDone();
   const read = useAmountReader();
-  const [draft, setDraft] = useState({ ...draftOf(price), amount: editableAmount(price.amount) });
+  const [stored] = useState({ ...draftOf(price), amount: editableAmount(price.amount) });
+  const [draft, setDraft] = useState(stored);
   const patch = (change: Partial<typeof draft>) => setDraft({ ...draft, ...change });
 
   function submit(): void {
@@ -71,9 +77,7 @@ export function EditPriceSheet({ sub, price }: { sub: Subscription; price: Price
       form.setError(error || "Enter the first charge date.");
       return;
     }
-    if (draft.kind === "variable" && !draft.amount.trim()) fields.amount = null;
-    const moved = draft.first !== price.first_charge_on ? { first_charge_on: draft.first } : {};
-    void form.save("update_price", { price_id: price.id, ...fields, ...moved, ...billingDayOf(draft) },
+    void form.save("update_price", { price_id: price.id, ...edited(all(draft, fields), all(stored, readPrice(stored, read).fields), PRICE_PARTS) },
       result => done(`${sub.name}: price corrected`, result));
   }
 

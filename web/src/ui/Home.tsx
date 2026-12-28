@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type React from "react";
 import { formatMoney, lira } from "../data/amounts.ts";
-import { allTags, estimate, matching, monthTotals } from "../data/costs.ts";
+import { allTags, estimate, isDue, matching, monthTotals } from "../data/costs.ts";
 import { distance, fullDate, MONTHS, monthOf, nearDate, shortDate } from "../data/dates.ts";
 import { formatUnconverted, joined } from "./text.ts";
 import { ToCheckList } from "./ToCheck.tsx";
@@ -41,13 +41,17 @@ function Tiles({ snapshot, subs }: { snapshot: Snapshot; subs: Subscription[] })
   const [total] = monthTotals(subs, month, 1);
   const { minor, unknown } = estimate(subs);
   const left = formatUnconverted(total.notConverted, snapshot.currencies);
+  const dueLeft = formatUnconverted(total.dueNotConverted, snapshot.currencies);
   const missing = [...new Set(total.missing.map(({ name }) => name))];
   return (
     <div className="tiles">
       <div className="card tile" data-testid="so-far">
         <p className="k">{MONTHS[Number(month.slice(5)) - 1]} so far</p>
         <p className="v">{lira(total.actual)}</p>
-        <p className="s">{total.scheduled > 0 ? `${lira(total.scheduled)} still to come` : "nothing more due"}</p>
+        {!isDue(total) && <p className="s">nothing more due</p>}
+        {total.scheduled > 0 && <p className="s">{lira(total.scheduled)} still to come</p>}
+        {total.dueUnknown.length > 0 && <p className="s">{joined(total.dueUnknown.map(({ name }) => name))} still due, amount unknown</p>}
+        {dueLeft && <p className="s">{dueLeft} still due, not converted yet</p>}
         {left && <p className="s">and {left}, not converted yet</p>}
         {missing.length > 0 && <p className="s">{joined(missing)} not recorded</p>}
       </div>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type React from "react";
 import { formatMoney, lira, wholeLira } from "../data/amounts.ts";
-import { allMembers, estimate, firstMonth, matching, monthTotals } from "../data/costs.ts";
+import { allMembers, estimate, firstMonth, isDue, matching, monthTotals } from "../data/costs.ts";
 import type { MonthLine, MonthTotal } from "../data/costs.ts";
 import { addMonths, monthName, monthOf } from "../data/dates.ts";
 import { Chart, describeMonth } from "./Chart.tsx";
@@ -91,16 +91,25 @@ export function Costs({ tag, setTag }: { tag: string; setTag: (tag: string) => v
 function Month({ total }: { total: MonthTotal }): React.JSX.Element {
   const { snapshot } = useApp();
   const left = formatUnconverted(total.notConverted, snapshot.currencies);
-  const both = total.month === monthOf(snapshot.today) && total.scheduled > 0;
-  const empty = total.actualLines.length + total.scheduledLines.length + total.missing.length === 0;
+  const dueLeft = formatUnconverted(total.dueNotConverted, snapshot.currencies);
+  const both = total.month === monthOf(snapshot.today) && isDue(total);
+  const empty = total.actualLines.length + total.scheduledLines.length + total.missing.length + total.dueUnknown.length === 0;
   return (
     <section className="sec" aria-label="Month">
       <h2>{monthName(total.month)}, {both ? "so far" : describeMonth(total, snapshot.today)}</h2>
       <ul className="card rows" data-testid="month">
-        {empty && !left && <li className="row muted">Nothing charged</li>}
+        {empty && !left && !dueLeft && <li className="row muted">Nothing charged</li>}
         <Lines lines={total.actualLines} />
         {both && <li className="row total"><span className="n">So far</span><span className="a">{lira(total.actual)}</span></li>}
         <Lines lines={total.scheduledLines} />
+        {total.dueUnknown.map(({ id, name }) => (
+          <li key={id}>
+            <button type="button" className="row" onClick={() => navigate({ page: "subscription", id })}>
+              <span className="n muted">{name}{both ? ", still due" : ""}</span><span className="a muted">unknown</span>
+            </button>
+          </li>
+        ))}
+        {dueLeft && <li className="row"><span className="n muted">{both ? "Still due, not converted yet" : "Not converted yet"}</span><span className="a muted">{dueLeft}</span></li>}
         {total.missing.map((missing, index) => (
           <li key={`${missing.id}-${index}`}>
             <button type="button" className="row" onClick={() => navigate({ page: "subscription", id: missing.id })}>

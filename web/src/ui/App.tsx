@@ -12,7 +12,7 @@ import { PaymentMethods } from "./MethodSheets.tsx";
 import { RetrySheet } from "./RetrySheet.tsx";
 import { goBack, navigate, useRoute } from "./route.ts";
 import type { Route } from "./route.ts";
-import { AppContext, report, useApp } from "./shared.tsx";
+import { AppContext, send, useApp } from "./shared.tsx";
 import { AddSheet, EditSheet } from "./SubscriptionSheets.tsx";
 import { History, Settings } from "./Settings.tsx";
 
@@ -153,12 +153,10 @@ function Toasts(): React.JSX.Element {
   const { state, open } = useApp();
   const store = getStore();
 
-  function undo(toast: { id: string; undo?: string }): void {
+  async function undo(toast: { id: string; undo?: string }): Promise<void> {
     store.dismissToast(toast.id);
-    const op = newOp("undo", { change_id: toast.undo });
-    store.change(op).then(response => {
-      report(response, "Undone");
-    }).catch(() => open(<RetrySheet op={op} done="Undone" />));
+    const left = await send({ op: newOp("undo", { change_id: toast.undo }), done: "Undone" });
+    if (left) open(<RetrySheet step={left} />);
   }
 
   return (
@@ -167,7 +165,7 @@ function Toasts(): React.JSX.Element {
         <div key={toast.id} className="toast">
           <span>{toast.message}</span>
           {toast.undo
-            ? <button type="button" className="btn plain small" onClick={() => undo(toast)}>Undo</button>
+            ? <button type="button" className="btn plain small" onClick={() => void undo(toast)}>Undo</button>
             : <button type="button" className="btn plain small" onClick={() => store.dismissToast(toast.id)}>OK</button>}
         </div>
       ))}

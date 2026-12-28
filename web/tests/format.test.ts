@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { editable, formatMinor, formatMoney, parseAmount, wholeLira } from "../src/data/amounts.ts";
-import { axisTicks, estimate, firstMonth, matching, monthTotals } from "../src/data/costs.ts";
+import { axisTicks, estimate, firstMonth, isDue, matching, monthTotals } from "../src/data/costs.ts";
 import { addMonths, dayNumber, distance, isLastOfMonth, longDate, nearDate, shortDate, timeText } from "../src/data/dates.ts";
+import { edited } from "../src/data/edited.ts";
 import { charge, coming, emptySnapshot, lira, subscription } from "./fixtures.ts";
 
 test("amounts are written as in Turkey", () => {
@@ -92,4 +93,28 @@ test("the axis has round numbers", () => {
   assert.deepEqual(axisTicks(540000), [0, 200000, 400000, 600000]);
   assert.deepEqual(axisTicks(114680), [0, 50000, 100000, 150000]);
   assert.deepEqual(axisTicks(0), [0, 10000]);
+  assert.deepEqual(axisTicks(100000, -30000), [-50000, 0, 50000, 100000]);
+  assert.deepEqual(axisTicks(0, -30000), [-30000, -20000, -10000, 0]);
+});
+
+test("a month names what is due without a known amount", () => {
+  const due = (more: object) => ({ ...coming("2026-12-30", 0), cost: null, ...more });
+  const [december, january] = monthTotals([
+    subscription("Water", { scheduled: [due({ amount: null }), due({ amount: null })] }),
+    subscription("Cloud", { scheduled: [due({ amount: { text: "", minor: 500, currency: "EUR" } })] }),
+  ], "2026-12", 2);
+  assert.deepEqual(december.dueUnknown, [{ id: "Water", name: "Water" }]);
+  assert.deepEqual(december.dueNotConverted, { EUR: 500 });
+  assert.deepEqual(december.notConverted, {});
+  assert.equal(isDue(december), true);
+  assert.equal(isDue(january), false);
+});
+
+test("only what was edited is sent, with what belongs to it", () => {
+  const before = { amount: "10", currency: "TRY", tags: ["a"], first_charge_on: "2026-01-31", billing_day: 31 };
+  const along = { amount: ["currency"], first_charge_on: ["billing_day"] };
+  assert.deepEqual(edited({ ...before }, before, along), {});
+  assert.deepEqual(edited({ ...before, amount: "12" }, before, along), { amount: "12", currency: "TRY" });
+  assert.deepEqual(edited({ ...before, tags: ["a", "b"] }, before, along), { tags: ["a", "b"] });
+  assert.deepEqual(edited({ amount: "10", first_charge_on: "2026-01-15" }, before, along), { first_charge_on: "2026-01-15" });
 });

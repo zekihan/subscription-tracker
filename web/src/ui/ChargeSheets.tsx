@@ -2,6 +2,7 @@ import { useState } from "react";
 import type React from "react";
 import { editable as editableAmount, formatMoney, HOME } from "../data/amounts.ts";
 import { longDate } from "../data/dates.ts";
+import { edited } from "../data/index.ts";
 import { AmountField, useAmountReader } from "./fields.tsx";
 import { Choice, Field, SaveForm, Sheet, useApp, useDone, useSave } from "./shared.tsx";
 import { Quick } from "./Quick.tsx";
@@ -185,16 +186,22 @@ export function ChargeSheet({ sub, charge }: { sub: Subscription; charge: Charge
   );
 }
 
+const CHARGE_PARTS = {
+  source: ["amount", "currency", "original_amount", "original_currency"], amount: ["currency"], currency: ["amount"],
+  original_amount: ["original_currency"], original_currency: ["original_amount"],
+};
+
 export function EditChargeSheet({ sub, record }: { sub: Subscription; record: ChargeRecord }): React.JSX.Element {
   const form = useSave();
   const done = useDone();
   const read = useDraftReader();
   const { editable } = useApp();
-  const [draft, setDraft] = useState<Draft>({
+  const [stored] = useState<Draft>({
     source: record.source, kind: record.kind, date: record.date, amount: editableAmount(record.amount), currency: record.amount.currency,
     originalAmount: editableAmount(record.original), originalCurrency: record.original?.currency ?? "USD",
     billingDate: record.billing_date ?? "", note: record.note, copies: "1",
   });
+  const [draft, setDraft] = useState(stored);
   const [keepPrice, setKeepPrice] = useState(record.keep_price);
 
   function submit(): void {
@@ -203,7 +210,9 @@ export function EditChargeSheet({ sub, record }: { sub: Subscription; record: Ch
       form.setError(error);
       return;
     }
-    void form.save("update_charge", { charge_id: record.id, original_amount: null, original_currency: null, billing_date: null, keep_price: keepPrice, ...fields },
+    const none = { original_amount: null, original_currency: null, billing_date: null };
+    const before = { ...none, keep_price: record.keep_price, ...read(stored).fields };
+    void form.save("update_charge", { charge_id: record.id, ...edited({ ...none, keep_price: keepPrice, ...fields }, before, CHARGE_PARTS) },
       result => done(`${sub.name}: charge corrected`, result));
   }
 

@@ -1,6 +1,7 @@
 import type React from "react";
 import { parseAmount } from "../data/amounts.ts";
 import { isLastOfMonth } from "../data/dates.ts";
+import { edited } from "../data/index.ts";
 import { Choice, Field, useApp } from "./shared.tsx";
 import type { IntervalUnit, Price, PriceKind } from "../types.ts";
 
@@ -152,6 +153,27 @@ export function readPrice(
     fields.amount = value;
   }
   return { fields, error: "" };
+}
+
+/** The parts of a price that only make sense together. */
+export const PRICE_PARTS = {
+  kind: ["amount"], currency: ["amount"], amount: ["currency"],
+  interval_unit: ["interval_count"], interval_count: ["interval_unit"], first_charge_on: ["billing_day"],
+};
+
+/**
+ * The parts of a new price that differ from the one it follows. An amount that
+ * was left empty stays as it is.
+ */
+export function readNewPrice(
+  draft: PriceDraft, price: Price, read: (text: string, currency: string) => { value: string; error: string },
+): { fields: Record<string, unknown>; error: string } {
+  const before = draftOf(price);
+  const keeps = !draft.amount.trim() && draft.kind === before.kind && draft.currency === before.currency;
+  const now = readPrice(keeps ? { ...draft, kind: "variable" } : draft, read);
+  if (now.error) return now;
+  if (keeps) now.fields.kind = before.kind;
+  return { fields: edited(now.fields, { ...readPrice({ ...before, kind: "variable" }, read).fields, kind: before.kind }, PRICE_PARTS), error: "" };
 }
 
 /** The billing day to send with a first charge date, when that date leaves it open. */

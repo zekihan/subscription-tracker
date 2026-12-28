@@ -169,6 +169,18 @@ test("loads again when a load that began later was answered before a change", as
   assert.deepEqual(store.getState().snapshot, later);
 });
 
+test("shows what another tab stored when an answer is older", async t => {
+  answers(t, () => Response.json(first));
+  const store = new Store();
+  await store.startup();
+  const db = await openTrackerDB();
+  await writeLocal(db, later);
+  db.close();
+  await store.refresh();
+  assert.deepEqual(store.getState().snapshot, later);
+  assert.deepEqual(await stored(), later);
+});
+
 test("an answer that arrives after a sign-out is neither shown nor stored", async t => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });

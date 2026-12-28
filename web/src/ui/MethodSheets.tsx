@@ -3,6 +3,7 @@ import type React from "react";
 import { Field, SaveForm, Sheet, useApp, useDone, useSave } from "./shared.tsx";
 import { Quick } from "./Quick.tsx";
 import { MONTHS } from "../data/dates.ts";
+import { edited } from "../data/index.ts";
 import { joined } from "./text.ts";
 import type { PaymentMethod, PaymentMethodUse } from "../types.ts";
 
@@ -14,6 +15,7 @@ export function MethodSheet({ method, onAdded }: { method?: PaymentMethod; onAdd
   const { snapshot, close } = useApp();
   const form = useSave();
   const done = useDone();
+  const [stored] = useState({ name: method?.name, last_digits: method?.last_digits, expires: method?.expires });
   const [name, setName] = useState(method?.name ?? "");
   const [digits, setDigits] = useState(method?.last_digits ?? "");
   const [month, setMonth] = useState(method?.expires?.slice(5) ?? "");
@@ -26,9 +28,8 @@ export function MethodSheet({ method, onAdded }: { method?: PaymentMethod; onAdd
       form.setError("Choose both the month and the year, or neither.");
       return;
     }
-    void form.save("save_payment_method", {
-      ...(method ? { id: method.id } : {}), name, last_digits: digits.trim() || null, expires: month ? `${year}-${month}` : null,
-    }, result => {
+    const fields = { name, last_digits: digits.trim() || null, expires: month ? `${year}-${month}` : null };
+    void form.save("save_payment_method", method ? { id: method.id, ...edited(fields, stored) } : fields, result => {
       if (onAdded && result.payment_method) {
         close();
         onAdded(result.payment_method);
