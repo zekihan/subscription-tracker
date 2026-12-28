@@ -21,11 +21,11 @@ import (
 // service answers like the Frankfurter API, up to a last day.
 type service struct {
 	// Without holds days that the service has no rate for.
-	without  func(on date.Date) bool
-	requests []url.Values
-	status   int
+	without func(on date.Date) bool
 	// RetryAfter is sent with a status.
 	retryAfter string
+	requests   []url.Values
+	status     int
 	last       date.Date
 	empty      bool
 }
