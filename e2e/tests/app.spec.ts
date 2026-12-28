@@ -146,6 +146,15 @@ test("clears the lines to check", async ({ page, signIn }) => {
 
   await list.getByRole("button", { name: "Dismiss" }).click();
   await expect(list.getByRole("listitem")).toHaveCount(2);
+  await list.getByRole("button", { name: "Keep price" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await row(page, "Spotify").click();
+  await page.getByTestId("charges").getByRole("button", { name: /^5 December/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /price kept/ }).click();
+  await page.getByLabel("The price stays").uncheck();
+  await page.getByRole("button", { name: "Correct" }).click();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
   await list.getByRole("button", { name: "Change price" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(row(page, "Spotify")).toContainText("₺109,90");

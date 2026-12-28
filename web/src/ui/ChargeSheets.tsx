@@ -195,6 +195,7 @@ export function EditChargeSheet({ sub, record }: { sub: Subscription; record: Ch
     originalAmount: editableAmount(record.original), originalCurrency: record.original?.currency ?? "USD",
     billingDate: record.billing_date ?? "", note: record.note, copies: "1",
   });
+  const [keepPrice, setKeepPrice] = useState(record.keep_price);
 
   function submit(): void {
     const { fields, error } = read(draft);
@@ -202,7 +203,7 @@ export function EditChargeSheet({ sub, record }: { sub: Subscription; record: Ch
       form.setError(error);
       return;
     }
-    void form.save("update_charge", { charge_id: record.id, original_amount: null, original_currency: null, billing_date: null, ...fields },
+    void form.save("update_charge", { charge_id: record.id, original_amount: null, original_currency: null, billing_date: null, keep_price: keepPrice, ...fields },
       result => done(`${sub.name}: charge corrected`, result));
   }
 
@@ -215,6 +216,12 @@ export function EditChargeSheet({ sub, record }: { sub: Subscription; record: Ch
         </button>
       )}>
         <ChargeFields draft={draft} onChange={change => setDraft({ ...draft, ...change })} isNew={false} />
+        {draft.kind === "regular" && sub.price.kind === "fixed" && (
+          <label className="tick">
+            <input type="checkbox" checked={keepPrice} onChange={event => setKeepPrice(event.target.checked)} />
+            The price stays, although this charge differs
+          </label>
+        )}
       </SaveForm>
     </Sheet>
   );
