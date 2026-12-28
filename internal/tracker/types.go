@@ -226,10 +226,12 @@ type Unconverted struct {
 
 // Overview is what Home shows.
 type Overview struct {
-	Today            date.Date     `json:"today"`
-	Month            date.Month    `json:"month"`
-	SoFar            Money         `json:"so_far"`
-	ToCome           Money         `json:"to_come"`
+	Today  date.Date  `json:"today"`
+	Month  date.Month `json:"month"`
+	SoFar  Money      `json:"so_far"`
+	ToCome Money      `json:"to_come"`
+	// ToComeUnknown names what is still due this month without a known amount.
+	ToComeUnknown    []Named       `json:"to_come_unknown"`
 	EstimatedMonthly Money         `json:"estimated_monthly"`
 	EstimatedYearly  Money         `json:"estimated_yearly"`
 	Unknown          []UnknownCost `json:"unknown"`

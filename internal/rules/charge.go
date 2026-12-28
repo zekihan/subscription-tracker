@@ -50,6 +50,9 @@ type Record struct {
 	BillingDate *date.Date
 	// PairWith is the ID of the record that the owner said is the same charge.
 	PairWith string
+	// VersionOf is the ID of the corrected record that this is an earlier
+	// version of.
+	VersionOf string
 	// ApartFrom lists the IDs of those that the owner said are other charges.
 	ApartFrom []string
 	Amount    int64

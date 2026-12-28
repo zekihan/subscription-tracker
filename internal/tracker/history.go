@@ -320,7 +320,6 @@ func (current *state) revert(change *store.Change) (rows, error) {
 	}
 
 	reverted := maps.Clone(current.before)
-	touched := make(map[string]bool)
 
 	for _, one := range edits {
 		name := key{one.Table, one.ID}
@@ -335,17 +334,11 @@ func (current *state) revert(change *store.Change) (rows, error) {
 		} else {
 			current.revertCreated(reverted, name)
 		}
-
-		for _, row := range []any{reverted[name], current.before[name]} {
-			if id := subscriptionOf(row); id != "" {
-				touched[id] = true
-			}
-		}
 	}
 
 	forgetRemovedCharges(reverted)
 
-	if movedAcrossEnd(current.before, reverted) || !consistent(reverted, touched) {
+	if movedAcrossEnd(current.before, reverted) || !consistent(current.before, reverted) {
 		return nil, errChangedSince
 	}
 
@@ -423,7 +416,7 @@ func movedAcrossEnd(before, after rows) bool {
 // after its payment method was removed comes back without one.
 //
 //nolint:gocyclo // One case for each kind of record.
-func consistent(after rows, touched map[string]bool) bool {
+func consistent(before, after rows) bool {
 	starts := make(map[string]map[date.Date]bool)
 	names := make(map[string]bool)
 
@@ -440,7 +433,8 @@ func consistent(after rows, touched map[string]bool) bool {
 				continue
 			}
 
-			if !touched[row.ID] {
+			// Only a subscription that comes back does so without it.
+			if before[name] != nil {
 				return false
 			}
 

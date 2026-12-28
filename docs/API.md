@@ -161,7 +161,7 @@ interface HistoryEntry {
 interface Snapshot {
   today: string;
   time_zone: string;
-  generated_at: string;
+  generated_at: string;             // with microseconds, so that a later one also sorts later
   rates_from: string | null;        // the day of the newest rate in use
   currencies: { [code: string]: number };  // decimals of each currency
   subscriptions: (SubscriptionDetail & { scheduled: Coming[] })[];
@@ -225,7 +225,7 @@ with the reason. Every tool that changes something also returns:
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `get_overview` | `tag?` | `today`, `month`, `so_far`, `to_come`, `estimated_monthly`, `estimated_yearly`, `unknown[]`, `missing[]`, `not_converted[]`, `rates_from`, `to_check[]`, `upcoming[]` |
+| `get_overview` | `tag?` | `today`, `month`, `so_far`, `to_come`, `to_come_unknown[]` (`Named`), `estimated_monthly`, `estimated_yearly`, `unknown[]`, `missing[]`, `not_converted[]`, `rates_from`, `to_check[]`, `upcoming[]` |
 | `list_subscriptions` | `status?` (`current`, `ended`, `all`), `tag?`, `member?`, `paid_with?`, `query?` | `subscriptions[]`, `estimated_monthly`, `unknown[]`, `rates_from` |
 | `get_subscription` | `id` or `query`, `charges_from?`, `charges_to?` | `subscription` (`SubscriptionDetail`) and `older_charges`, or `candidates[]` when several match |
 | `monthly_costs` | `from?`, `to?`, `id?`, `tag?`, `member?`, `paid_with?` | `months[]`, `actual_total`, `scheduled_total`, `rates_from` |
@@ -235,6 +235,7 @@ with the reason. Every tool that changes something also returns:
 
 - `unknown[]` has `id`, `name` and `reason` (`no_amount`, `no_rate`), and `not_converted[]`
   is a `Money` with the `names` it belongs to. Both are left out of the totals.
+- `to_come_unknown[]` names what is still due this month without a known amount.
 - A month has `month`, `actual` (`null` ahead), `scheduled` (`null` in the past),
   `missing[]`, `not_converted[]`, `unknown[]`, and up to 3 months `charges[]` with
   `subscription_id`, `name`, `date`, `kind`, `amount`, `cost` and `estimated`.

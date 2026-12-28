@@ -118,21 +118,22 @@ func (decision *Decision) Scan(value any) error { return scanJSON(value, decisio
 
 // Charge is a stored receipt or statement line.
 type Charge struct {
-	OriginalAmount   *int64     `json:"original_amount"   db:"original_amount"`
-	OriginalCurrency *string    `json:"original_currency" db:"original_currency"`
-	BillingDate      *date.Date `json:"billing_date"      db:"billing_date"`
-	Decision         *Decision  `json:"decision"          db:"decision"`
-	RemovedAt        *int64     `json:"removed_at"        db:"removed_at"`
-	ID               string     `json:"id"                db:"id"`
-	SubscriptionID   string     `json:"subscription_id"   db:"subscription_id"`
-	Source           string     `json:"source"            db:"source"`
-	Kind             string     `json:"kind"              db:"kind"`
-	Currency         string     `json:"currency"          db:"currency"`
-	Note             string     `json:"note"              db:"note"`
-	Amount           int64      `json:"amount"            db:"amount"`
-	RecordedAt       int64      `json:"recorded_at"       db:"recorded_at"`
-	Date             date.Date  `json:"date"              db:"date"`
-	KeepPrice        bool       `json:"keep_price"        db:"keep_price"`
+	OriginalAmount   *int64     `json:"original_amount"      db:"original_amount"`
+	OriginalCurrency *string    `json:"original_currency"    db:"original_currency"`
+	BillingDate      *date.Date `json:"billing_date"         db:"billing_date"`
+	Decision         *Decision  `json:"decision"             db:"decision"`
+	VersionOf        *string    `json:"version_of,omitempty" db:"version_of"`
+	RemovedAt        *int64     `json:"removed_at"           db:"removed_at"`
+	ID               string     `json:"id"                   db:"id"`
+	SubscriptionID   string     `json:"subscription_id"      db:"subscription_id"`
+	Source           string     `json:"source"               db:"source"`
+	Kind             string     `json:"kind"                 db:"kind"`
+	Currency         string     `json:"currency"             db:"currency"`
+	Note             string     `json:"note"                 db:"note"`
+	Amount           int64      `json:"amount"               db:"amount"`
+	RecordedAt       int64      `json:"recorded_at"          db:"recorded_at"`
+	Date             date.Date  `json:"date"                 db:"date"`
+	KeepPrice        bool       `json:"keep_price"           db:"keep_price"`
 }
 
 // PaymentMethod is a stored payment method.
@@ -168,6 +169,7 @@ var columns = map[string][]string{
 		"keep_price",
 		"recorded_at",
 		"removed_at",
+		"version_of",
 		"note",
 	},
 }

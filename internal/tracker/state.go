@@ -257,7 +257,7 @@ func priceRow(subscriptionID string, price *rules.Price) store.Price {
 func recordOf(row *store.Charge) *rules.Record {
 	record := &rules.Record{
 		ID: row.ID, Source: row.Source, Kind: row.Kind, Currency: row.Currency, Note: row.Note,
-		Original: nil, BillingDate: row.BillingDate, PairWith: "", ApartFrom: nil,
+		Original: nil, BillingDate: row.BillingDate, PairWith: "", ApartFrom: nil, VersionOf: "",
 		Amount: row.Amount, RecordedAt: row.RecordedAt, RemovedAt: 0, On: row.Date,
 		Accepted: row.Decision != nil, KeepPrice: row.KeepPrice,
 	}
@@ -273,6 +273,10 @@ func recordOf(row *store.Charge) *rules.Record {
 		record.RemovedAt = *row.RemovedAt
 	}
 
+	if row.VersionOf != nil {
+		record.VersionOf = *row.VersionOf
+	}
+
 	return record
 }
 
@@ -282,8 +286,12 @@ func chargeRow(subscriptionID string, record *rules.Record) store.Charge {
 		Decision: nil, RemovedAt: nil, ID: record.ID, SubscriptionID: subscriptionID,
 		Source: record.Source, Kind: record.Kind, Currency: record.Currency, Note: record.Note,
 		Amount: record.Amount, RecordedAt: record.RecordedAt, Date: record.On,
-		KeepPrice: record.KeepPrice,
+		KeepPrice: record.KeepPrice, VersionOf: nil,
 	}
+	if record.VersionOf != "" {
+		row.VersionOf = new(record.VersionOf)
+	}
+
 	if record.Original != nil {
 		row.OriginalAmount = new(record.Original.Minor)
 		row.OriginalCurrency = new(record.Original.Currency)

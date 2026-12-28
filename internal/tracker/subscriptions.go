@@ -550,13 +550,11 @@ func (svc *Service) ResumeSubscription(
 			}
 		}
 
-		again := resumedOn(sub, on)
+		again := sub.ResumesOn(on)
 
-		price, err := sub.Resume(on, newID, func(price *rules.Price) {
-			err = input.apply(price)
-		})
+		price, err := input.resume(sub, on, again)
 		if err != nil {
-			return ChangeOutput{}, refused(err)
+			return ChangeOutput{}, err
 		}
 
 		text := "resumed"
@@ -588,9 +586,24 @@ func (svc *Service) ResumeSubscription(
 	})
 }
 
-// resumedOn reports that a price after a pause starts on that day already.
-func resumedOn(sub *subscription, on date.Date) bool {
-	return slices.ContainsFunc(sub.Prices, func(price *rules.Price) bool {
-		return price.Resumes && price.First == on
-	})
+func (input *ResumeInput) resume(
+	sub *subscription,
+	on date.Date,
+	again bool,
+) (*rules.Price, error) {
+	// Naming a day on which it already started again is the same request, also
+	// after it has ended once more. Without a day it takes that end back.
+	if again && input.FirstChargeOn != nil {
+		return nil, nil //nolint:nilnil // Nothing changes.
+	}
+
+	var fieldErr error
+
+	price, err := sub.Resume(on, newID, func(price *rules.Price) { fieldErr = input.apply(price) })
+
+	if fieldErr != nil {
+		return nil, fieldErr
+	}
+
+	return price, refused(err)
 }

@@ -268,9 +268,22 @@ func (current *state) newRecord(sub *subscription, input *ChargeInput) (*rules.R
 	}
 
 	record := &rules.Record{
-		ID: "", Source: rules.Receipt, Kind: rules.Regular, Currency: "", Note: "", Original: nil,
-		BillingDate: nil, PairWith: "", ApartFrom: nil, Amount: 0, RecordedAt: current.stamp,
-		RemovedAt: 0, On: 0, Accepted: false, KeepPrice: false,
+		ID:          "",
+		Source:      rules.Receipt,
+		Kind:        rules.Regular,
+		Currency:    "",
+		Note:        "",
+		Original:    nil,
+		BillingDate: nil,
+		PairWith:    "",
+		ApartFrom:   nil,
+		VersionOf:   "",
+		Amount:      0,
+		RecordedAt:  current.stamp,
+		RemovedAt:   0,
+		On:          0,
+		Accepted:    false,
+		KeepPrice:   false,
 	}
 	fields := &UpdateChargeInput{
 		ChargeID: "", Source: nil, Kind: nil, Date: input.Date, Amount: input.Amount, Currency: nil,

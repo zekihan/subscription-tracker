@@ -6,6 +6,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zekihan/subscription-tracker/internal/date"
 	"github.com/zekihan/subscription-tracker/internal/money"
@@ -72,6 +73,7 @@ func (svc *Service) GetOverview(ctx context.Context, input *OverviewInput) (Over
 			EstimatedYearly:  home(0),
 			Unknown:          []UnknownCost{},
 			Missing:          month.Missing,
+			ToComeUnknown:    month.Unknown,
 			NotConverted:     month.NotConverted,
 			RatesFrom:        current.ratesFrom(subs),
 			ToCheck:          current.toCheck(),
@@ -589,6 +591,9 @@ func (current *state) methodUses() []PaymentMethodUse {
 	return uses
 }
 
+// exactly writes a time so that a later one also sorts after it.
+func exactly(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05.000000Z") }
+
 // Snapshot is everything that the PWA shows.
 type Snapshot struct {
 	Today          date.Date              `json:"today"`
@@ -630,7 +635,7 @@ func (current *state) snapshot(ctx context.Context, zone string) (Snapshot, erro
 	}
 
 	snapshot := Snapshot{
-		Today: current.today, TimeZone: zone, GeneratedAt: timestamp(current.now.UnixMicro()),
+		Today: current.today, TimeZone: zone, GeneratedAt: exactly(current.now),
 		RatesFrom: current.ratesFrom(current.subs), Currencies: money.Currencies(),
 		Subscriptions:  make([]SnapshotSubscription, 0, len(current.subs)),
 		PaymentMethods: current.methodUses(), ToCheck: current.toCheck(),

@@ -248,7 +248,8 @@ An entry with the same source, kind, date, amount and currency as a recorded one
 stored again, also when that one was removed or corrected. If only the new one has the
 foreign amount that the statement prints, it is filled in. If both have one and they
 differ, both are stored. Reading the same mail again therefore changes nothing, and a mail
-run can't bring back what the owner removed.
+run can't bring back what the owner removed. The earlier versions of a corrected charge
+are the same charge as the corrected one, so `copies` counts them once.
 
 ### Backdating
 
@@ -355,7 +356,8 @@ an earlier date appears. A stored rate never changes.
   later one if its notice has passed. A free plan ends today. The result names every
   charge that still comes before the end.
 - A plan that already has an end date ahead keeps it, unless another date is given. If it
-  was to resume later, cancelling only calls that off. A past end date is corrected the
+  was to resume later, cancelling only calls that off, whatever the notice, unless the
+  first charge after the pause is paid already. A past end date is corrected the
   same way. Prepaid plans and plans with auto-renew off are recorded with the end of the
   paid period as the end date.
 - An end date stops all prices of its period, also one that was planned for later. Those
@@ -365,7 +367,8 @@ an earlier date appears. A stored rate never changes.
   plan had not ended, such as the price that follows a trial. Resuming later starts a new
   period with a price of its own, so the pause has no charges. An increase or anything
   else that had been planned for after that day is removed. Resuming a running plan that
-  has no end date changes nothing.
+  has no end date changes nothing, and neither does naming a day on which it already
+  started again, also when it has ended once more since.
 - The status is worked out from the dates: trial, active, ending, paused (between an end
   date and a planned resumption) or ended. *Current* means any but ended.
 
@@ -399,7 +402,8 @@ one to resume, or a second one. The PWA shows the same check as a hint.
   one line of text. One tool call is one change, even when it records several charges.
 - An entry can be undone while every record it changed is still as the entry left it.
   Charges recorded since then don't stand in the way of undoing a price change or a move
-  to another card, only of undoing the adding of the subscription itself. An entry that
+  to another card, only of undoing the adding of the subscription itself. A move can't be
+  undone once the old payment method is gone. An entry that
   can't be undone any more shows "changed since".
 - Undoing is an entry too, so it can be undone. A charge whose recording is undone counts
   as removed. What was recorded before it counts as it did.

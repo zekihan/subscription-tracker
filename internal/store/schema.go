@@ -103,4 +103,5 @@ var Migrations = []string{
 	) WITHOUT ROWID;
 	` + oidcauth.Migration,
 	`ALTER TABLE changes ADD COLUMN request TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE charges ADD COLUMN version_of TEXT;`,
 }

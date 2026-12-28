@@ -31,21 +31,37 @@ type Recorded struct {
 }
 
 // Record stores an entry unless it is there already. Copies says how many
-// identical ones there are in all.
+// identical ones there are in all. An earlier version of a corrected charge
+// also recognizes the entry, but it is the same charge as the corrected one.
 func (sub *Subscription) Record(entry *Record, copies int, newID func() string) Recorded {
 	var result Recorded
+
+	places := make(map[string]int)
 
 	for _, record := range sub.Charges {
 		if !sameEntry(record, entry) || record.Kind != entry.Kind || conflict(record, entry) {
 			continue
 		}
 
-		result.Matches = append(result.Matches, record)
-
 		if record.Original == nil && entry.Original != nil {
 			original := *entry.Original
 			record.Original = &original
 			result.Filled = append(result.Filled, record)
+		}
+
+		id := record.ID
+		if record.VersionOf != "" {
+			id = record.VersionOf
+		}
+
+		place, ok := places[id]
+
+		switch {
+		case !ok:
+			places[id] = len(result.Matches)
+			result.Matches = append(result.Matches, record)
+		case record.VersionOf == "":
+			result.Matches[place] = record
 		}
 	}
 
@@ -109,7 +125,7 @@ func (sub *Subscription) Add(record *Record) error {
 
 func (sub *Subscription) accept(asked *found) {
 	for _, record := range asked.charge.Records() {
-		record.RemovedAt, record.Accepted = 0, true
+		record.RemovedAt, record.Accepted, record.VersionOf = 0, true, ""
 
 		for _, hit := range asked.hits {
 			for _, other := range hit.Records() {
@@ -146,7 +162,8 @@ func (sub *Subscription) Pair(record, other *Record) error {
 		}
 	}
 
-	record.PairWith, record.Accepted, record.RemovedAt = other.ID, true, 0
+	record.PairWith, record.Accepted = other.ID, true
+	record.RemovedAt, record.VersionOf = 0, ""
 
 	sub.Touch()
 
@@ -242,7 +259,7 @@ func (sub *Subscription) Correct(
 
 	if !sameEntry(&earlier, record) || earlier.Kind != record.Kind ||
 		!equal(earlier.Original, record.Original) {
-		earlier.ID, earlier.RemovedAt = newID(), now
+		earlier.ID, earlier.RemovedAt, earlier.VersionOf = newID(), now, record.ID
 		// The corrected version goes last, as if it had just been written.
 		sub.Charges = append(slices.Clone(sub.Charges), record)
 		sub.Charges[slices.Index(sub.Charges, record)] = &earlier
@@ -440,6 +457,13 @@ func (sub *Subscription) End(today date.Date, on *date.Date) (date.Date, error) 
 		return *there, nil
 	}
 
+	// Whatever the notice, a restart can be called off until it is paid.
+	if restart != nil && !sub.settled()[*restart] {
+		if before := sub.callOff(*restart); before != nil {
+			return *before, nil
+		}
+	}
+
 	after := today
 	if there != nil {
 		after = *restart
@@ -448,12 +472,6 @@ func (sub *Subscription) End(today date.Date, on *date.Date) (date.Date, error) 
 	end := today
 	if avoided := sub.firstAvoidable(today, after); avoided != nil {
 		end = *avoided
-	}
-
-	if restart != nil && end == *restart && (there != nil || sub.running(today) == nil) {
-		if before := sub.callOff(*restart); before != nil {
-			return *before, nil
-		}
 	}
 
 	return sub.addEnd(end), nil

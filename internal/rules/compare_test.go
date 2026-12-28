@@ -325,7 +325,9 @@ func applyPrice(t *testing.T, sub *Subscription, step *traceStep) {
 			t.Fatalf("ended on %s, want %s", ended, *step.Result)
 		}
 	case "resume":
-		_, err = sub.Resume(*step.Start, name, func(*Price) {})
+		if !sub.ResumesOn(*step.Start) {
+			_, err = sub.Resume(*step.Start, name, func(*Price) {})
+		}
 	case "remove_price":
 		err = sub.RemovePrice(priceNamed(sub, step.Name))
 	default:

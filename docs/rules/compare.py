@@ -65,7 +65,7 @@ class Trace:
         unit, count = rng.choice(
             [("month", 1)] * 8
             + [("week", 1), ("week", 4), ("day", 10), ("day", 180), ("month", 3)]
-            + [("year", 1), ("year", 1), ("year", 2), ("year", 6)]
+            + [("year", 1), ("year", 1), ("year", 2), ("year", 6), ("year", 10)]
         )
         kind = rng.choice(["fixed", "fixed", "variable"])
         first = date(2025, 1, 1) + day(rng.randint(0, 700))
@@ -151,7 +151,7 @@ class Trace:
             old = rng.choice(records)
             new = rules.replace(
                 old, removed=False, removed_at=0, pair_with=None, apart_from=(),
-                accepted=False, billing_date=None, keep_price=False,
+                accepted=False, billing_date=None, keep_price=False, version_of=None,
             )  # fmt: skip
         if rng.random() < 0.08:
             new.billing_date = self.pick()

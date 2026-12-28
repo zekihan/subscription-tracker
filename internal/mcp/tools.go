@@ -178,7 +178,7 @@ func readTools() []tool {
 	return []tool{
 		{
 			name: "get_overview",
-			description: "What the owner's home screen shows: charged so far this month and still to come, the estimated cost per month " +
+			description: "What the owner's home screen shows: charged so far this month and still to come (to_come_unknown names what is due without a known amount), the estimated cost per month " +
 				"with yearly prices spread out, what needs an answer (to_check, never filtered), and the upcoming charges. Start here for " +
 				"general questions.",
 			input: object(map[string]any{"tag": text("Only subscriptions with this tag.")}),

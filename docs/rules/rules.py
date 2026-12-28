@@ -115,6 +115,7 @@ class Record:
     pair_with: Record | None = None  # the owner said: the same charge
     apart_from: tuple = ()  # the owner said: another charge than these
     accepted: bool = False  # the owner decided about it
+    version_of: Record | None = None  # an earlier version of this corrected one
 
     def refund(self) -> bool:
         return self.kind == "refund"
@@ -573,9 +574,10 @@ class Subscription:
     def open_dates(self, today: date):
         """Billing dates from tomorrow on that nothing has been paid for yet."""
         settled = self.settled()
+        longest = max(int(p.interval_days()) for p in self.prices)
         return [
             (on, p)
-            for on, p in self.due(today + day(3660))
+            for on, p in self.due(today + day(4000 + longest))
             if on > today and on not in settled
         ]
 
@@ -661,14 +663,18 @@ def conflict(a: Record, b: Record) -> bool:
 
 
 def record(sub: Subscription, new: Record, copies: int = 1) -> str:
-    """Stores it unless it is there already. copies says how many identical ones there are in all."""
+    """Stores it unless it is there already. copies says how many identical ones there are in all.
+
+    An earlier version of a corrected charge is the same charge as that one.
+    """
     there = [r for r in sub.records if key(r) == key(new) and not conflict(r, new)]
     for r in there:
         r.original = r.original or new.original
-    if len(there) >= copies:
+    charges = len({id(r.version_of or r) for r in there})
+    if charges >= copies:
         return "removed before" if all(r.removed for r in there) else "already recorded"
     new.at = tick()
-    for _ in range(copies - len(there) - 1):
+    for _ in range(copies - charges - 1):
         sub.records.append(replace(new))
     sub.records.append(new)
     counted, waiting, repeats = sub.sorted_out()
@@ -713,13 +719,13 @@ def decide(
         ]
         if one.source == other.source or partners:
             return "refused"
-        one.pair_with, one.accepted = other, True
+        one.pair_with, one.accepted, one.version_of = other, True, None
         return "counted"
     if action == "replace":
         wrong = next(c for c in sub.charges() if other in c.records())
         remove(*wrong.records(), *wrong.repeats)
     for r in mine.records():
-        r.removed, r.accepted = False, True
+        r.removed, r.accepted, r.version_of = False, True, None
         r.apart_from += tuple(o for c in hits for o in c.records() if not o.removed)
     return "counted"
 
@@ -742,6 +748,8 @@ def correct(sub: Subscription, old: Record, **changes) -> Record:
     for r in sub.records:
         r.pair_with = new if r.pair_with is old else r.pair_with
         r.apart_from = tuple(new if o is old else o for o in r.apart_from)
+        r.version_of = new if r.version_of is old else r.version_of
+    old.version_of = new
     sub.records.append(new)
     if (new.source, new.refund()) != (old.source, old.refund()):
         for r in sub.records:
@@ -816,12 +824,12 @@ def end(sub: Subscription, today: date, on: date | None = None) -> date:
         restart = next((p.first for p in sub.planned(today) if p.resumes), None)
         if there and not restart:
             return there
-        on = sub.first_avoidable(today, restart if there else None) or today
         before = [e for e in sub.end_dates if restart and e < restart]
-        if on == restart and before and (there or not sub.running(today)):
+        if before and restart not in sub.settled():  # whatever the notice
             sub.prices = [p for p in sub.prices if p.first < restart]
             sub.end_dates = before
             return max(before)
+        on = sub.first_avoidable(today, restart if there else None) or today
     else:  # another date for the same period
         opened = sub.opened(on) or on
         after = min(
@@ -837,7 +845,10 @@ def resume(sub: Subscription, on: date, **new) -> None:
     """On or before the end date the plan goes on as if it had not ended.
 
     Later it starts again with a price of its own, and what was planned for after that day is removed.
+    When it started again on that day already, saying so again changes nothing.
     """
+    if any(p.resumes and p.first == on and sub.applies(p) for p in sub.prices):
+        return
     e, prices = min((e for e in sub.end_dates if e >= on), default=None), sub.ordered()
     if e and (sub.opened(e) or e) <= max(on, prices[0].first):
         sub.end_dates.remove(e)

@@ -22,10 +22,11 @@ const (
 )
 
 const (
-	// The longest interval is 10 years, so this finds a next billing date for
-	// every plan, and a quarter of the interval stays below gridDays.
-	horizonDays = 3660
-	gridDays    = 1000
+	// Beside the longest interval of the plan, this finds the billing date after
+	// the next one too, for a plan of 10 years and a notice of one.
+	horizonDays = 4000
+	// A quarter of 10 years stays below this.
+	gridDays = 1000
 )
 
 // Subscription is what the rules need to know about one.
@@ -592,9 +593,21 @@ func (sub *Subscription) AtLatestRate(amount int64, currency string) *int64 {
 // for yet.
 func (sub *Subscription) Open(today date.Date) []Billing {
 	settled := sub.settled()
+	longest := 0
 
-	return slices.DeleteFunc(sub.Due(today+horizonDays), func(billing Billing) bool {
+	for _, price := range sub.Prices {
+		longest = max(longest, price.length()/parts)
+	}
+
+	return slices.DeleteFunc(sub.Due(today.Add(horizonDays+longest)), func(billing Billing) bool {
 		return billing.On <= today || settled[billing.On]
+	})
+}
+
+// ResumesOn reports that the plan starts again on a day.
+func (sub *Subscription) ResumesOn(on date.Date) bool {
+	return slices.ContainsFunc(sub.Prices, func(price *Price) bool {
+		return price.Resumes && price.First == on && sub.Applies(price)
 	})
 }
 
