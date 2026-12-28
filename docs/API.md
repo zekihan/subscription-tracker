@@ -243,7 +243,8 @@ with the reason. Every tool that changes something also returns:
   `missing[]`, `not_converted[]`, `unknown[]`, and up to 3 months `charges[]` with
   `subscription_id`, `name`, `date`, `kind`, `amount`, `cost` and `estimated`.
 - The charges of `get_subscription` go back to `charges_from`, 13 months without it, and
-  are the newest 60 at most, or more when the last day has more. Charges that wait are always there and don't count towards
+  are the newest 60 at most, or more when the last day has more. Removed records
+  go back to the same day. Charges that wait are always there and don't count towards
   the 60. The prices and missing amounts are complete.
 - `older_charges` is `null` or `{from, to, count, removed}`: how many charges before those
   are left out, how many removed records, and the first and last day of them. Another call
@@ -265,14 +266,15 @@ The price fields are `kind`, `amount`, `currency`, `interval_unit`, `interval_co
 | `update_subscription` | `id`, `name?`, details, `add_tags?`, `remove_tags?`, `add_members?`, `remove_members?`, `add_statement_names?`, `remove_statement_names?` | `subscription` |
 | `change_price` | `id`, `from?` or `first_charge_on?`, price fields that change | `price`, `note`, `subscription` |
 | `update_price` | `price_id`, `first_charge_on?`, price fields that change | `price`, `note`, `subscription` |
-| `remove_price` | `price_id` | `subscription` |
+| `remove_price` | `price_id` | `price`, `note`, `subscription` |
 | `end_subscription` | `id`, `ends_on?` | `ends_on`, `still_charged[]` (`Coming`), `subscription` |
 | `resume_subscription` | `id`, `first_charge_on?`, price fields | `subscription` |
 | `remove_subscription` | `id` | `removed` (`Named`) |
 
 `note` is `null` while the billing day stays. Otherwise it is a sentence for the owner about
 the last billing date before the new price, such as "5 January is no longer a billing
-date." or "5 January still counts as paid. Record 0 for it if it wasn't taken."
+date." or "5 January still counts as paid. Record 0 for it if it wasn't taken." It has a
+second sentence when the last date before the price that follows changes too.
 
 ### Charges
 

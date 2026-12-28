@@ -445,32 +445,42 @@ class Subscription:
     def grid(self, around: date):
         """Billing dates, run on before the first charge date and after an end, as if the plan had not ended.
 
-        The last value of a row says that nothing was due any more: the plan had ended at a fixed price.
+        A row has the date to be near to, its price, whether nothing was due any more because the plan had
+        ended at a fixed price, and the billing date it stands for: a date that moved stands for the new one.
         """
         until = around + day(1000)
         prices = [p for p in self.ordered() if self.applies(p)] or self.ordered()[:1]
         live = self.billing_dates(until)
-        gone = {on for on, p in live if self.moved(on, p)}
-        rows, k = [(on, p, False) for on, p in live if on not in gone], -1
+        now = {on: self.until(p) for on, p in live if self.moved(on, p)}
+        rows, k = [(on, p, False) for on, p in live], -1
         while (on := prices[0].at(k)) >= around - day(1000):
             rows.append((on, prices[0], False))
             k -= 1
         due = {on for on, _, _ in rows}
         for on, p in replace(self, end_dates=[]).billing_dates(until):
-            if on not in due and on not in gone:
+            if on not in due:
                 last = ([q for q in prices if q.first <= on] or [p])[-1]
                 rows.append((on, p, last.kind == "fixed"))
-        return sorted(rows, key=lambda row: row[0])
+        result = []
+        for on, p, over in sorted(rows, key=lambda row: row[0]):
+            means = on
+            while means in now:  # it can have moved more than once
+                means = now[means]
+            result.append((on, p, over, means))
+        return result
 
     def rule_date(self, on: date, paid: bool = True) -> date | None:
-        """The nearest billing date, at most 31 days or a quarter of its interval away; halfway, the earlier one."""
+        """The nearest billing date, at most 31 days or a quarter of its interval away; halfway, the earlier one.
+
+        A payment near a date that moved is for the new one. A 0 there says that nothing was taken on the old one.
+        """
         fits = [
-            (abs(d - on), d, over or (paid and p.kind == "fixed" and p.amount == 0))
-            for d, p, over in self.grid(on)
+            (abs(d - on), d, over or (paid and p.kind == "fixed" and p.amount == 0), means)
+            for d, p, over, means in self.grid(on)
             if abs((d - on).days) <= max(31, p.interval_days() / 4)
         ]
-        _, nearest, over = min(fits, default=(None, None, False))
-        return None if over else nearest
+        _, nearest, over, means = min(fits, default=(None, None, False, None))
+        return None if over else means if paid else nearest
 
     def billing_date(self, charge: Charge) -> date | None:
         if charge.kind != "regular":

@@ -185,9 +185,10 @@ type OldDate struct {
 
 	// Moved is true when it isn't a billing date any more.
 	Moved bool
-	// Paid is true when a charge is recorded for it, and NewPaid when one is
-	// recorded for the first date of the new price.
-	Paid, NewPaid bool
+	// Recorded is true when a charge is recorded for it, and NewRecorded when
+	// one is recorded for the first date of the new price. Paid is false when
+	// all that is recorded for the old date is 0.
+	Recorded, NewRecorded, Paid bool
 }
 
 // OldDateBefore returns the last billing date of the price before another one,
@@ -215,10 +216,13 @@ func (sub *Subscription) OldDateBefore(price *Price) *OldDate {
 	settled := sub.settled()
 
 	return &OldDate{
-		Billing: last,
-		Moved:   sub.moved(last),
-		Paid:    settled[last.On],
-		NewPaid: settled[price.First],
+		Billing: last, Moved: sub.moved(last),
+		Recorded: settled[last.On], NewRecorded: settled[price.First],
+		Paid: slices.ContainsFunc(sub.Counted(), func(charge *Charge) bool {
+			on := sub.BillingDate(charge)
+
+			return on != nil && *on == last.On && !charge.nothing()
+		}),
 	}
 }
 
@@ -231,6 +235,9 @@ func (sub *Subscription) Due(until date.Date) []Billing {
 type gridRow struct {
 	price *Price
 	on    date.Date
+	// Means is the billing date that this one stands for: itself, or the new
+	// one when it has moved.
+	means date.Date
 	// Over is true when nothing was due any more: the plan had ended at a
 	// fixed price.
 	over bool
@@ -273,25 +280,26 @@ func (sub *Subscription) gridRows(low, high date.Date) []gridRow {
 		due[row.on] = true
 	}
 
-	gone := make(map[date.Date]bool)
+	moved := make(map[date.Date]date.Date)
 
 	for _, billing := range sub.BillingDates(high) {
 		if sub.moved(billing) {
-			gone[billing.On] = true
-		} else {
-			add(gridRow{price: billing.Price, on: billing.On, over: false})
+			moved[billing.On] = sub.until(billing.Price)
 		}
+
+		add(gridRow{price: billing.Price, on: billing.On, means: billing.On, over: false})
 	}
 
 	for index := -1; prices[0].At(index) >= low; index-- {
-		add(gridRow{price: prices[0], on: prices[0].At(index), over: false})
+		on := prices[0].At(index)
+		add(gridRow{price: prices[0], on: on, means: on, over: false})
 	}
 
 	endless := *sub
 	endless.EndDates = nil
 
 	for _, billing := range endless.BillingDates(high) {
-		if due[billing.On] || gone[billing.On] {
+		if due[billing.On] {
 			continue
 		}
 
@@ -304,8 +312,15 @@ func (sub *Subscription) gridRows(low, high date.Date) []gridRow {
 		}
 
 		rows = append(rows, gridRow{
-			price: billing.Price, on: billing.On, over: last.Kind == Fixed,
+			price: billing.Price, on: billing.On, means: billing.On, over: last.Kind == Fixed,
 		})
+	}
+
+	for index := range rows {
+		// It can have moved more than once.
+		for on, ok := moved[rows[index].on]; ok; on, ok = moved[on] {
+			rows[index].means = on
+		}
 	}
 
 	slices.SortStableFunc(rows, func(left, right gridRow) int {
@@ -355,8 +370,11 @@ func (sub *Subscription) nearestBillingDate(on date.Date, paid bool) place {
 		return place{on: nil, being: AfterEnd}
 	case paid && best.price.Free():
 		return place{on: nil, being: FreePeriod}
-	default:
+	case !paid:
+		// Nothing was taken on the old date, which says nothing about a new one.
 		return place{on: &best.on, being: ""}
+	default:
+		return place{on: &best.means, being: ""}
 	}
 }
 

@@ -160,3 +160,147 @@ func TestADayIsNeverSplit(t *testing.T) {
 	fixture.check(fixture.must("get_subscription", `{"id":"{plan}","charges_to":"2026-09-05"}`),
 		map[string]any{"subscription.charges.len": 9, "older_charges": nil})
 }
+
+func TestEarlyPaymentFollowsTheMovedDay(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05"}`)
+	fixture.must(OpRecordCharges,
+		`{"id":"{plan}","charges":[{"date":"2026-12-27","amount":"100","currency":"TRY"}]}`)
+
+	for _, first := range []string{"2027-01-20", "2027-02-01"} {
+		fixture.must(OpChangePrice, `{"id":"{plan}","first_charge_on":"`+first+`"}`)
+		fixture.check(fixture.must("get_subscription", `{"id":"{plan}"}`), map[string]any{
+			"subscription.charges.0.date":         "2026-12-27",
+			"subscription.charges.0.billing_date": first,
+			"subscription.charges.1.date":         "2026-12-05",
+		})
+		fixture.check(fixture.must("get_overview", `{}`),
+			map[string]any{"so_far.text": "200,00 TRY"})
+	}
+
+	fixture.check(fixture.must("get_subscription", `{"id":"{plan}"}`),
+		map[string]any{"subscription.next_charge.date": "2027-03-01"})
+}
+
+func TestZeroOnTheOldDay(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	zero := `"charges":[{"date":"2026-11-05","amount":"0","currency":"TRY"}]}`
+	november := `{"from":"2026-11","to":"2026-11","id":`
+
+	// Nothing was taken on the 5th, so there is nothing to say about it.
+	fixture.add("far", `{"name":"Far","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05"}`)
+	fixture.must(OpRecordCharges, `{"id":"{far}",`+zero)
+	fixture.check(fixture.must(OpChangePrice, `{"id":"{far}","first_charge_on":"2026-11-25"}`),
+		map[string]any{"changed": true, "note": nil})
+	fixture.check(fixture.must("monthly_costs", november+`"{far}"}`),
+		map[string]any{"actual_total.text": "100,00 TRY"})
+
+	// It doesn't say that the new date was free.
+	fixture.add("near", `{"name":"Near","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05"}`)
+	fixture.must(OpRecordCharges, `{"id":"{near}",`+zero)
+	fixture.must(OpChangePrice, `{"id":"{near}","first_charge_on":"2026-11-18"}`)
+	fixture.check(fixture.must("monthly_costs", november+`"{near}"}`),
+		map[string]any{"actual_total.text": "100,00 TRY"})
+}
+
+func TestNoteBeforeTheNextPrice(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05"}`)
+	fixture.check(
+		fixture.must(
+			OpChangePrice,
+			`{"id":"{plan}","first_charge_on":"2026-11-15","amount":"120"}`,
+		),
+		map[string]any{
+			"note": "5 November still counts as paid. Record 0 for it if it wasn't taken.",
+		},
+	)
+
+	plan := fixture.must("get_subscription", `{"id":"{plan}"}`)
+	fixture.ids["next"] = at(plan, "subscription.prices.0.id").(string)
+	fixture.ids["first"] = at(plan, "subscription.prices.1.id").(string)
+
+	// With the same amount on both sides, only the billing day moved.
+	correct := `{"price_id":"{first}","amount":"120"}`
+	fixture.check(fixture.must(OpUpdatePrice, correct),
+		map[string]any{"note": "5 November is no longer a billing date."})
+	// What was said before isn't repeated.
+	fixture.check(
+		fixture.must(OpUpdatePrice, `{"price_id":"{first}","currency":"TRY","amount":"120.00"}`),
+		map[string]any{"changed": false, "note": nil},
+	)
+	fixture.check(
+		fixture.must(OpUpdatePrice, `{"price_id":"{next}","amount":"130"}`),
+		map[string]any{
+			"note": "5 November still counts as paid. Record 0 for it if it wasn't taken.",
+		},
+	)
+	fixture.check(fixture.must(OpRemovePrice, `{"price_id":"{next}"}`), map[string]any{"note": nil})
+}
+
+func TestPagesRepeatNothing(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"week",
+		"first_charge_on":"2024-06-03"}`)
+
+	for part := range 2 { // Many removed records, all of them newer than most charges.
+		entries, ids := make([]string, 0, 45), make([]string, 0, 45)
+		for index := range 45 {
+			entries = append(entries, fmt.Sprintf(
+				`{"kind":"extra","source":"statement","date":"2026-%02d-%02d","amount":"%d","currency":"TRY"}`,
+				11+part,
+				1+index%25,
+				1+index,
+			))
+		}
+
+		recorded := fixture.must(OpRecordCharges,
+			`{"id":"{plan}","charges":[`+strings.Join(entries, ",")+`]}`)
+		for _, result := range at(recorded, "results").([]any) {
+			ids = append(ids, `"`+at(result, "charge_ids.0").(string)+`"`)
+		}
+
+		fixture.must(OpRemoveCharges, `{"charge_ids":[`+strings.Join(ids, ",")+`]}`)
+	}
+
+	charges, removed := map[string]int{}, map[string]int{}
+
+	for input := `{"id":"{plan}"}`; input != ""; {
+		answer := fixture.must("get_subscription", input)
+		for _, charge := range at(answer, "subscription.charges").([]any) {
+			charges[at(charge, "date").(string)]++
+		}
+
+		for _, record := range at(answer, "subscription.removed").([]any) {
+			removed[at(record, "id").(string)]++
+		}
+
+		input = ""
+		if older, ok := answer["older_charges"].(map[string]any); ok {
+			input = fmt.Sprintf(`{"id":"{plan}","charges_to":%q}`, older["to"])
+		}
+	}
+
+	if want := day("2026-12-28").Sub(day("2024-06-03"))/daysPerWeek + 1; len(charges) != want ||
+		len(removed) != 90 {
+		t.Errorf("saw %d of %d charges and %d of 90 removed", len(charges), want, len(removed))
+	}
+
+	for on, times := range charges {
+		if times != 1 {
+			t.Errorf("the charge of %s was on %d pages", on, times)
+		}
+	}
+}

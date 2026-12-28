@@ -344,10 +344,11 @@ an earlier date appears. A stored rate never changes.
   replaces that price, and one dated before the first price adds an older one.
 - When **only the billing day moves**, the last old billing date has moved too if it is at
   most half an interval before the new first charge date. It isn't a billing date any
-  more. One further away still counts as charged. The answer names the date and says
-  which, so that a payment that was never taken can be recorded as 0. It does so too when
-  another part of the price changes with the billing day, which leaves the old date as it
-  is.
+  more. A payment near it belongs to the new date. A 0 recorded for it says only that
+  nothing was taken on the old one. A date further away still counts as charged. The
+  answer names the date and says which, so that a payment that was never taken can be
+  recorded as 0. It does so too when another part of the price changes with the billing
+  day, which leaves the old date as it is.
 - A **correction** edits any price that was entered wrongly, also an old one, and the
   months it covers recalculate. A price that never applied, such as an increase that was
   called off, is removed. A subscription keeps at least one price.

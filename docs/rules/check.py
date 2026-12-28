@@ -938,6 +938,22 @@ for first, on, months in (
         [month(s, 2026, m, D(2026, 2, 28)) for m in (1, 2)],
         months,
     )
+s = plan(F, 9990, "TRY", D(2025, 6, 5))
+record(s, receipt(D(2026, 12, 27), 9990, "TRY"))  # early for 5 January
+for first, months in ((D(2027, 1, 20), [19980, 0, 9990]), (D(2027, 2, 1), [19980, 0, 0])):
+    change_price(s, first, move=True)
+    eq(
+        f"a payment near the old date belongs to {first}",
+        (
+            [month(s, y, m, D(2027, 2, 28)) for y, m in ((2026, 12), (2027, 1), (2027, 2))],
+            s.settled(),
+        ),
+        (months, {first}),
+    )
+s = plan(F, 9990, "TRY", D(2025, 6, 5))
+record(s, receipt(D(2027, 1, 5), 0, "TRY"))
+change_price(s, D(2027, 1, 20), move=True)
+eq("nothing was taken on the old day", month(s, 2027, 1, D(2027, 2, 1)), 9990)
 s = plan(amount=10000, cur="TRY", first=D(2026, 1, 24))
 for entry in (
     line(D(2026, 1, 28), 10000),

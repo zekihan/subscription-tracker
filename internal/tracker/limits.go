@@ -31,33 +31,36 @@ type OlderCharges struct {
 	Removed int       `json:"removed"`
 }
 
-// pages keeps the newest entries of a period, whole days of them.
-type pages struct {
-	shown period
-	last  date.Date
-	count int
-}
+type period struct{ from, to date.Date }
 
-// has reports whether an entry is shown. Entries come newest first.
-func (page *pages) has(on date.Date) bool {
-	if on < page.shown.from || page.count >= maxShown && on != page.last {
-		// The rest is older.
-		page.shown.from = date.Max
+// firstShown returns the first day of a page that ends on a day: the newest
+// entries of a period, whole days of them. Dates come newest first.
+func (shown period) firstShown(dates []date.Date) date.Date {
+	var (
+		last  date.Date
+		count int
+	)
 
-		return false
+	for _, on := range dates {
+		switch {
+		case on > shown.to:
+			continue
+		case on < shown.from:
+			return shown.from
+		case count >= maxShown && on != last:
+			return last
+		}
+
+		last = on
+		count++
 	}
 
-	page.last = on
-	page.count++
-
-	return true
+	return shown.from
 }
 
 func (older *OlderCharges) add(on date.Date) {
 	older.From, older.To = min(older.From, on), max(older.To, on)
 }
-
-type period struct{ from, to date.Date }
 
 func (input *GetInput) period(today date.Date) (period, error) {
 	from, err := parseOptionalDate("charges_from", input.ChargesFrom)
@@ -94,46 +97,47 @@ func (input *GetInput) period(today date.Date) (period, error) {
 // many older ones there are, or returns nil.
 func (detail *SubscriptionDetail) show(shown period) *OlderCharges {
 	older := OlderCharges{From: date.Max, To: date.Min, Count: 0, Removed: 0}
-	charges, removed := pages{
-		shown: shown,
-		last:  0,
-		count: 0,
-	}, pages{
-		shown: shown,
-		last:  0,
-		count: 0,
-	}
-
-	detail.Charges = slices.DeleteFunc(detail.Charges, func(charge Charge) bool {
-		switch {
-		case charge.Waiting != nil:
-			return false
-		case charge.Date > shown.to:
-			return true
-		case charges.has(charge.Date):
-			return false
-		}
-
-		older.add(charge.Date)
-		older.Count++
-
-		return true
-	})
-
 	slices.SortStableFunc(detail.Removed, func(left, right Record) int {
 		return cmp.Compare(right.Date, left.Date)
 	})
 
-	detail.Removed = slices.DeleteFunc(detail.Removed, func(record Record) bool {
-		switch {
-		case record.Date > shown.to:
-			return true
-		case removed.has(record.Date):
+	charges := make([]date.Date, 0, len(detail.Charges))
+	removed := make([]date.Date, 0, len(detail.Removed))
+
+	for index := range detail.Charges {
+		if detail.Charges[index].Waiting == nil {
+			charges = append(charges, detail.Charges[index].Date)
+		}
+	}
+
+	for index := range detail.Removed {
+		removed = append(removed, detail.Removed[index].Date)
+	}
+
+	// Both have the same first day, so that the next page repeats nothing.
+	from := max(shown.firstShown(charges), shown.firstShown(removed))
+
+	detail.Charges = slices.DeleteFunc(detail.Charges, func(charge Charge) bool {
+		if charge.Waiting != nil || charge.Date >= from && charge.Date <= shown.to {
 			return false
 		}
 
-		older.add(record.Date)
-		older.Removed++
+		if charge.Date < from {
+			older.add(charge.Date)
+			older.Count++
+		}
+
+		return true
+	})
+	detail.Removed = slices.DeleteFunc(detail.Removed, func(record Record) bool {
+		if record.Date >= from && record.Date <= shown.to {
+			return false
+		}
+
+		if record.Date < from {
+			older.add(record.Date)
+			older.Removed++
+		}
 
 		return true
 	})

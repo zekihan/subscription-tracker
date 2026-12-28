@@ -3,6 +3,7 @@ package tracker
 
 import (
 	"context"
+	"strings"
 
 	"github.com/zekihan/subscription-tracker/internal/rules"
 )
@@ -34,28 +35,67 @@ type PriceOutput struct {
 	Subscription Subscription `json:"subscription"`
 }
 
+// oldDateNotes has a note for each price that starts on another billing day
+// than the one before it.
+func (current *state) oldDateNotes(sub *subscription) map[string]string {
+	notes := make(map[string]string)
+
+	for _, price := range sub.Prices {
+		if note := current.oldDateNote(sub, price); note != "" {
+			notes[price.ID] = note
+		}
+	}
+
+	return notes
+}
+
+// newNote returns what a change made different about old billing dates, before
+// the price itself and before the one that follows it.
+func (current *state) newNote(
+	sub *subscription, price *rules.Price, before map[string]string, changed bool,
+) *string {
+	var texts []string
+
+	after := current.oldDateNotes(sub)
+	for _, other := range sub.Ordered() {
+		// A repeated request gets the note of the price again.
+		if note := after[other.ID]; note != "" &&
+			(note != before[other.ID] || !changed && other == price) {
+			texts = append(texts, note)
+		}
+	}
+
+	if len(texts) == 0 {
+		return nil
+	}
+
+	return new(strings.Join(texts, " "))
+}
+
 // oldDateNote says whether the last date on the old billing day still counts,
 // because only the owner knows whether it was charged.
-func (current *state) oldDateNote(sub *subscription, price *rules.Price) *string {
+func (current *state) oldDateNote(sub *subscription, price *rules.Price) string {
 	old := sub.OldDateBefore(price)
 	if old == nil {
-		return nil
+		return ""
 	}
 
 	on, first := current.dayText(old.On), current.dayText(price.First)
 
 	switch {
 	case old.Moved:
-		return new(on + " is no longer a billing date.")
-	case old.On > current.today || old.Price.Kind != rules.Fixed && !old.Paid:
-		return new(on + " is still a billing date.")
-	case !old.Paid:
-		return new(on + " still counts as paid. Record 0 for it if it wasn't taken.")
-	case price.First <= current.today && price.Kind == rules.Fixed && !old.NewPaid:
-		return new(on + " is paid, and " + first + " counts as well. Record 0 for " + first +
-			" if there was only one charge.")
+		return on + " is no longer a billing date."
+	case old.Recorded && !old.Paid:
+		return "" // The owner said that nothing was taken.
+	case old.On > current.today || old.Price.Kind != rules.Fixed && !old.Recorded:
+		return on + " is still a billing date."
+	case !old.Recorded:
+		return on + " still counts as paid. Record 0 for it if it wasn't taken."
+	case price.First <= current.today && price.Kind == rules.Fixed && !old.NewRecorded:
+		return on + " is paid, and " + first + " counts as well. Record 0 for " + first +
+			" if there was only one charge."
 	default:
-		return nil
+		return ""
 	}
 }
 
@@ -99,6 +139,8 @@ func (svc *Service) ChangePrice(
 			}
 		}
 
+		before := current.oldDateNotes(sub)
+
 		var fieldErr error
 
 		price, _, err := sub.ChangePrice(
@@ -123,18 +165,21 @@ func (svc *Service) ChangePrice(
 			return PriceOutput{}, err
 		}
 
-		return current.savePrice(ctx, OpChangePrice, sub, price,
+		return current.savePrice(ctx, OpChangePrice, sub, price, before,
 			priceText(price)+" from "+current.dayText(price.First))
 	})
 }
 
 func (current *state) savePrice(
-	ctx context.Context, op string, sub *subscription, price *rules.Price, text string,
+	ctx context.Context, op string, sub *subscription, price *rules.Price,
+	before map[string]string, text string,
 ) (PriceOutput, error) {
 	result, err := current.commit(ctx, op, sub.row.Name+": "+text, sub.row.ID)
 
 	return PriceOutput{
-		Changed: result, Note: current.oldDateNote(sub, price), Price: sub.priceView(price),
+		Changed:      result,
+		Note:         current.newNote(sub, price, before, result.Changed),
+		Price:        sub.priceView(price),
 		Subscription: current.view(sub),
 	}, err
 }
@@ -167,6 +212,7 @@ func (svc *Service) UpdatePrice(
 			return PriceOutput{}, invalid("a price field or first_charge_on", "is needed")
 		}
 
+		before := current.oldDateNotes(sub)
 		corrected := *price
 
 		err = input.apply(&corrected)
@@ -204,7 +250,7 @@ func (svc *Service) UpdatePrice(
 
 		sub.Touch()
 
-		return current.savePrice(ctx, OpUpdatePrice, sub, price,
+		return current.savePrice(ctx, OpUpdatePrice, sub, price, before,
 			"corrected to "+priceText(price)+" from "+current.dayText(price.First))
 	})
 }
@@ -222,7 +268,7 @@ func (svc *Service) RemovePrice(ctx context.Context, input *PriceIDInput) (Price
 			return PriceOutput{}, err
 		}
 
-		view := sub.priceView(price)
+		view, before := sub.priceView(price), current.oldDateNotes(sub)
 
 		err = sub.RemovePrice(price)
 		if err != nil {
@@ -234,7 +280,10 @@ func (svc *Service) RemovePrice(ctx context.Context, input *PriceIDInput) (Price
 			sub.row.ID)
 
 		return PriceOutput{
-			Changed: result, Note: nil, Price: view, Subscription: current.view(sub),
+			Changed:      result,
+			Note:         current.newNote(sub, price, before, true),
+			Price:        view,
+			Subscription: current.view(sub),
 		}, err
 	})
 }
