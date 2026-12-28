@@ -91,6 +91,17 @@ test("months add up what the server calculated", () => {
   assert.equal(firstMonth(snapshot), "2026-11");
 });
 
+test("a month says how often a plan was charged then", () => {
+  const { price } = subscription("Editor");
+  const sub = subscription("Editor", {
+    prices: [{ ...price, id: "new", first_charge_on: "2026-12-05", interval_unit: "year", every: "yearly" }, price],
+    charges: [charge("2026-11-05", 5000), charge("2026-12-05", 40000)],
+  });
+  sub.price = sub.prices[0];
+  const lines = monthTotals([sub], "2026-11", 2).map(total => total.actualLines[0].every);
+  assert.deepEqual(lines, ["", "yearly"]);
+});
+
 test("the axis has round numbers", () => {
   assert.deepEqual(axisTicks(540000), [0, 200000, 400000, 600000]);
   assert.deepEqual(axisTicks(114680), [0, 50000, 100000, 150000]);

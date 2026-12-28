@@ -1,6 +1,7 @@
 // Adds up what the server calculated. No rule of docs/DESIGN.md is worked out here.
 import type { Money, Named, Snapshot, Subscription } from "../types.ts";
 import { addMonths, monthOf } from "./dates.ts";
+import { priceOn } from "./prices.ts";
 
 export interface Filter {
   tag?: string;
@@ -70,13 +71,16 @@ export function monthTotals(subs: Subscription[], first: string, count: number):
   };
 
   for (const sub of subs) {
-    const every = sub.price.interval_unit === "month" && sub.price.interval_count === 1 ? "" : sub.price.every;
+    const everyOn = (day: string): string => {
+      const { every } = priceOn(sub, day);
+      return every === "monthly" ? "" : every;
+    };
     for (const charge of sub.charges) {
       const total = byMonth.get(monthOf(charge.date));
       if (!total || charge.state === "waiting" || (charge.state === "assumed" && charge.amount.minor === 0)) continue;
       if (charge.cost) {
         total.actual += charge.cost.minor;
-        add(total.actualLines, sub, charge.cost.minor, false, every);
+        add(total.actualLines, sub, charge.cost.minor, false, everyOn(charge.billing_date ?? charge.date));
       } else {
         unconverted(total.notConverted, charge.amount, charge.kind === "refund" ? -1 : 1);
       }
@@ -86,7 +90,7 @@ export function monthTotals(subs: Subscription[], first: string, count: number):
       if (!total) continue;
       if (coming.cost) {
         total.scheduled += coming.cost.minor;
-        add(total.scheduledLines, sub, coming.cost.minor, coming.estimated, every);
+        add(total.scheduledLines, sub, coming.cost.minor, coming.estimated, everyOn(coming.date));
       } else if (coming.amount) {
         unconverted(total.dueNotConverted, coming.amount, 1);
       } else if (!total.dueUnknown.some(({ id }) => id === sub.id)) {
