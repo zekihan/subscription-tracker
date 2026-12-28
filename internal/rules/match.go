@@ -208,8 +208,11 @@ func (sub *Subscription) answered(receipt *Record, lines []*Record) *Record {
 	return nil
 }
 
-// fits returns the possible pairs, the closest in time first, then the closest
-// in amount.
+// mixed reports an extra receipt with a line that isn't recorded as extra.
+func (fit pairing) mixed() bool { return fit.receipt.Kind != fit.line.Kind }
+
+// fits returns the possible pairs, those of the same kind first, then the
+// closest in time, then the closest in amount.
 func (sub *Subscription) fits(receipts, lines []*Record, mails map[*Record][]*Record) []pairing {
 	var fits []pairing
 
@@ -234,6 +237,7 @@ func (sub *Subscription) fits(receipts, lines []*Record, mails map[*Record][]*Re
 
 	slices.SortFunc(fits, func(left, right pairing) int {
 		return cmp.Or(
+			compareBools(left.mixed(), right.mixed()),
 			cmp.Compare(left.days, right.days),
 			left.gap.Cmp(right.gap),
 			compareRecords(left.receipt, right.receipt),

@@ -924,6 +924,39 @@ for first, seen in (
         [month(s, 2026, m, D(2026, 2, 28)) for m in (1, 2)],
         [9990, 9990],
     )
+for first, on, months in (
+    (D(2026, 2, 1), None, [9990, 9990]),  # four days earlier: 5 January was taken
+    (D(2026, 1, 20), D(2026, 1, 9), [9990, 9990]),  # paid early for the 20th
+    (D(2026, 1, 25), None, [19980, 9990]),  # further away: record 0 if it wasn't taken
+):
+    s = plan(F, 9990, "TRY", D(2025, 6, 5))
+    if on:
+        record(s, receipt(on, 9990, "TRY"))
+    change_price(s, first, move=True)
+    eq(
+        f"the billing day moves to {first}, paid on {on}",
+        [month(s, 2026, m, D(2026, 2, 28)) for m in (1, 2)],
+        months,
+    )
+s = plan(amount=10000, cur="TRY", first=D(2026, 1, 24))
+for entry in (
+    line(D(2026, 1, 28), 10000),
+    receipt(D(2026, 1, 29), 10000, "TRY", "extra"),
+    line(D(2026, 1, 31), 10000, kind="extra"),
+):
+    record(s, entry)
+eq("an extra of the same amount right after", month(s, 2026, 1, D(2026, 2, 1)), 20000)
+s = plan(V, None, "TRY", D(2026, 12, 3))
+r, x = receipt(D(2026, 12, 3), 1000, "USD"), line(D(2026, 12, 4), 50000, (2000, "USD"))
+record(s, x)
+record(s, r)
+correct(s, x, original=None)
+eq("a wrong printed amount is taken out", (month(s, 2026, 12), len(s.charges())), (50000, 1))
+eq(
+    "and stays out when the statement is read again",
+    (record(s, line(D(2026, 12, 4), 50000, (2000, "USD"))), len(s.charges()), s.waiting()),
+    (KNOWN, 1, []),
+)
 s = plan(F, 9990, "TRY", D(2025, 6, 5))
 change_price(s, D(2026, 3, 20), move=True)
 eq(

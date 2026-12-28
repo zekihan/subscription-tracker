@@ -43,22 +43,18 @@ func (sub *Subscription) Record(entry *Record, copies int, newID func() string) 
 			continue
 		}
 
-		if record.Original == nil && entry.Original != nil {
+		// What was taken out of it before stays out.
+		if record.Original == nil && entry.Original != nil && !sub.hadOriginal(record, entry) {
 			original := *entry.Original
 			record.Original = &original
 			result.Filled = append(result.Filled, record)
 		}
 
-		id := record.ID
-		if record.VersionOf != "" {
-			id = record.VersionOf
-		}
-
-		place, ok := places[id]
+		place, ok := places[record.charge()]
 
 		switch {
 		case !ok:
-			places[id] = len(result.Matches)
+			places[record.charge()] = len(result.Matches)
 			result.Matches = append(result.Matches, record)
 		case record.VersionOf == "":
 			result.Matches[place] = record
@@ -75,6 +71,24 @@ func (sub *Subscription) Record(entry *Record, copies int, newID func() string) 
 	sub.Touch()
 
 	return result
+}
+
+// hadOriginal reports that some version of a charge has had the printed amount
+// of an entry.
+func (sub *Subscription) hadOriginal(record, entry *Record) bool {
+	return slices.ContainsFunc(sub.Charges, func(version *Record) bool {
+		return version.charge() == record.charge() && equal(version.Original, entry.Original)
+	})
+}
+
+// charge returns the ID of the corrected record when this is an earlier
+// version of it, or else its own.
+func (record *Record) charge() string {
+	if record.VersionOf != "" {
+		return record.VersionOf
+	}
+
+	return record.ID
 }
 
 // found is a charge that an answer can be about, with what it collides with.

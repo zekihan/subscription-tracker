@@ -209,7 +209,8 @@ remains, the earlier date goes first, then regular before extra, then the lower 
    the same currency have to be equal, including the foreign amount a statement prints.
    Otherwise the TRY amount has to be within 10% of the receipt at the rate of the
    receipt's date, which allows for the card's own rate and fees. If several pairs are
-   possible, the closest in time comes first, then the closest in amount. Each receipt
+   possible, an `extra` receipt with an `extra` line and a regular one with a regular one
+   come first, then the closest in time, then the closest in amount. Each receipt
    and each line has one partner at most. The date and the TRY amount of the line count.
    If the receipt is an `extra`, so is the pair.
 3. **Waiting.** The resulting charges are checked one by one, those on a statement first,
@@ -249,7 +250,8 @@ stored again, also when that one was removed or corrected. If only the new one h
 foreign amount that the statement prints, it is filled in. If both have one and they
 differ, both are stored. Reading the same mail again therefore changes nothing, and a mail
 run can't bring back what the owner removed. The earlier versions of a corrected charge
-are the same charge as the corrected one, so `copies` counts them once.
+are the same charge as the corrected one, so `copies` counts them once, and a printed
+amount that the owner took out isn't filled in again.
 
 ### Backdating
 
@@ -340,8 +342,12 @@ an earlier date appears. A stored rate never changes.
   first charged on 14 January. Moving the billing day, or switching to another interval,
   starts on the day given. A change that starts on an existing price's first charge date
   replaces that price, and one dated before the first price adds an older one.
-- When **only the billing day moves**, the old billing date less than one interval before
-  the new first charge date has moved too. Nothing is assumed, due or missing on it.
+- When **only the billing day moves**, the last old billing date has moved too if it is at
+  most half an interval before the new first charge date. It isn't a billing date any
+  more. One further away still counts as charged. The answer names the date and says
+  which, so that a payment that was never taken can be recorded as 0. It does so too when
+  another part of the price changes with the billing day, which leaves the old date as it
+  is.
 - A **correction** edits any price that was entered wrongly, also an old one, and the
   months it covers recalculate. A price that never applied, such as an increase that was
   called off, is removed. A subscription keeps at least one price.
@@ -528,9 +534,10 @@ For all tools:
   ("1.299,90 TRY") and as integers.
 - A `query` that matches several subscriptions returns the candidates.
 - An answer stays small enough for an agent, also after years. `get_subscription` has at
-  most 60 charges, the newest ones, and every waiting one; `upcoming_charges` has at most
-  100 lines and leaves out the last of the monthly charges first. Both say what they leave
-  out. The PWA gets everything.
+  most 60 charges, the newest ones, and every waiting one, and never splits a day;
+  `upcoming_charges` has about 100 lines and leaves out the last of the monthly charges
+  first; `get_overview` has at most 40 lines to check, with the oldest waiting charges
+  first. All say what they leave out. The PWA gets everything.
 - A waiting charge has one `charge_id`, the one that `decide_charge` takes, wherever it is
   returned.
 - A list with a wrong entry is refused as a whole. The error names every wrong entry, up

@@ -162,19 +162,64 @@ func (sub *Subscription) BillingDates(until date.Date) []Billing {
 	return dates
 }
 
-// moved reports an old billing date less than one interval before the billing
-// day changed: it was taken on the new day.
+// moved reports the last old billing date, at most half an interval before the
+// day to which only the billing day moved. It was taken on the new day, so it
+// isn't a billing date any more. One further away was taken itself.
 func (sub *Subscription) moved(billing Billing) bool {
 	next := sub.until(billing.Price)
 
 	for _, price := range sub.Prices {
 		if price.First == next {
-			return !price.Resumes && price.SameTerms(billing.Price) &&
-				price.At(-1) < billing.On && billing.On < price.First
+			return !price.Resumes && price.SameTerms(billing.Price) && billing.On < price.First &&
+				2*parts*price.First.Sub(billing.On) <= billing.Price.length()
 		}
 	}
 
 	return false
+}
+
+// OldDate is the last billing date before a price that starts on another day
+// than the one before it would have billed on.
+type OldDate struct {
+	Billing
+
+	// Moved is true when it isn't a billing date any more.
+	Moved bool
+	// Paid is true when a charge is recorded for it, and NewPaid when one is
+	// recorded for the first date of the new price.
+	Paid, NewPaid bool
+}
+
+// OldDateBefore returns the last billing date of the price before another one,
+// when it is less than an interval away, or nil when the billing day stays.
+func (sub *Subscription) OldDateBefore(price *Price) *OldDate {
+	if price.Resumes || !sub.Applies(price) {
+		return nil
+	}
+
+	dates := sub.BillingDates(price.First)
+	index := slices.IndexFunc(dates, func(billing Billing) bool { return billing.Price == price })
+
+	if index < 1 {
+		return nil
+	}
+
+	last := dates[index-1]
+
+	next := last.Price.OnOrAfter(price.First)
+	if last.Price.Free() || next == price.First ||
+		last.Price.OnOrAfter(last.On.Add(1)) != next {
+		return nil
+	}
+
+	settled := sub.settled()
+
+	return &OldDate{
+		Billing: last,
+		Moved:   sub.moved(last),
+		Paid:    settled[last.On],
+		NewPaid: settled[price.First],
+	}
 }
 
 // Due returns the billing dates up to a day on which something is expected
@@ -228,8 +273,14 @@ func (sub *Subscription) gridRows(low, high date.Date) []gridRow {
 		due[row.on] = true
 	}
 
+	gone := make(map[date.Date]bool)
+
 	for _, billing := range sub.BillingDates(high) {
-		add(gridRow{price: billing.Price, on: billing.On, over: false})
+		if sub.moved(billing) {
+			gone[billing.On] = true
+		} else {
+			add(gridRow{price: billing.Price, on: billing.On, over: false})
+		}
 	}
 
 	for index := -1; prices[0].At(index) >= low; index-- {
@@ -240,7 +291,7 @@ func (sub *Subscription) gridRows(low, high date.Date) []gridRow {
 	endless.EndDates = nil
 
 	for _, billing := range endless.BillingDates(high) {
-		if due[billing.On] {
+		if due[billing.On] || gone[billing.On] {
 			continue
 		}
 

@@ -275,6 +275,7 @@ class Subscription:
         fits = sorted(
             (
                 (
+                    r.kind != x.kind,
                     min(abs(m.on - x.on) for m in mails[id(r)]),
                     gap,
                     order(r),
@@ -427,10 +428,15 @@ class Subscription:
         return min(later, default=date.max)
 
     def moved(self, on: date, price: Price) -> bool:
-        """An old billing date less than one interval before the billing day changed: it was taken on the new day."""
+        """The last old billing date, at most half an interval before the day to which only the billing day moved.
+
+        It was taken on the new day, so it isn't a billing date any more. One further away was taken itself.
+        """
         new = next((p for p in self.prices if p.first == self.until(price)), price)
         terms = [(p.kind, p.amount, p.currency, p.unit, p.count) for p in (price, new)]
-        return not new.resumes and terms[0] == terms[1] and new.at(-1) < on < new.first
+        if new.resumes or terms[0] != terms[1]:
+            return False
+        return 0 < (new.first - on).days <= price.interval_days() / 2
 
     def due(self, until: date):
         """The billing dates on which something is expected even if nothing is recorded."""
@@ -443,13 +449,15 @@ class Subscription:
         """
         until = around + day(1000)
         prices = [p for p in self.ordered() if self.applies(p)] or self.ordered()[:1]
-        rows, k = [(on, p, False) for on, p in self.billing_dates(until)], -1
+        live = self.billing_dates(until)
+        gone = {on for on, p in live if self.moved(on, p)}
+        rows, k = [(on, p, False) for on, p in live if on not in gone], -1
         while (on := prices[0].at(k)) >= around - day(1000):
             rows.append((on, prices[0], False))
             k -= 1
         due = {on for on, _, _ in rows}
         for on, p in replace(self, end_dates=[]).billing_dates(until):
-            if on not in due:
+            if on not in due and on not in gone:
                 last = ([q for q in prices if q.first <= on] or [p])[-1]
                 rows.append((on, p, last.kind == "fixed"))
         return sorted(rows, key=lambda row: row[0])
@@ -669,7 +677,9 @@ def record(sub: Subscription, new: Record, copies: int = 1) -> str:
     """
     there = [r for r in sub.records if key(r) == key(new) and not conflict(r, new)]
     for r in there:
-        r.original = r.original or new.original
+        same = [v for v in sub.records if (v.version_of or v) is (r.version_of or r)]
+        if not any(v.original == new.original for v in same):  # not what was corrected
+            r.original = r.original or new.original
     charges = len({id(r.version_of or r) for r in there})
     if charges >= copies:
         return "removed before" if all(r.removed for r in there) else "already recorded"
