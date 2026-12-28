@@ -733,13 +733,20 @@ def tick() -> int:
 
 
 def correct(sub: Subscription, old: Record, **changes) -> Record:
-    """The old version is kept to recognize the same mail. The new one keeps its time and its answers."""
+    """The old version is kept to recognize the same mail. The new one keeps its time and its answers.
+
+    Only a receipt and a line of the same direction can be one charge, so that answer goes when they no longer are.
+    """
     new = replace(old, **changes)
     remove(old)
     for r in sub.records:
         r.pair_with = new if r.pair_with is old else r.pair_with
         r.apart_from = tuple(new if o is old else o for o in r.apart_from)
     sub.records.append(new)
+    if (new.source, new.refund()) != (old.source, old.refund()):
+        for r in sub.records:
+            if not r.removed and r.pair_with and new in (r, r.pair_with):
+                r.pair_with, r.accepted = None, False
     return new
 
 
@@ -757,8 +764,9 @@ def remove(*records: Record) -> None:
 
 
 def same_price(a: Price, b: Price) -> bool:
-    return (a.kind, a.amount, a.currency, a.unit, a.count, a.day or a.first.day) == (
-        (b.kind, b.amount, b.currency, b.unit, b.count, b.day or b.first.day)
+    days = [p.unit in ("month", "year") and (p.day or p.first.day) for p in (a, b)]
+    return days[0] == days[1] and (a.kind, a.amount, a.currency, a.unit, a.count) == (
+        (b.kind, b.amount, b.currency, b.unit, b.count)
     )
 
 
@@ -809,6 +817,11 @@ def end(sub: Subscription, today: date, on: date | None = None) -> date:
         if there and not restart:
             return there
         on = sub.first_avoidable(today, restart if there else None) or today
+        before = [e for e in sub.end_dates if restart and e < restart]
+        if on == restart and before and (there or not sub.running(today)):
+            sub.prices = [p for p in sub.prices if p.first < restart]
+            sub.end_dates = before
+            return max(before)
     else:  # another date for the same period
         opened = sub.opened(on) or on
         after = min(
@@ -831,7 +844,10 @@ def resume(sub: Subscription, on: date, **new) -> None:
         return
     if sub.running(on):
         return
-    base = [p for p in prices if p.first <= on][-1]
+    base = ([p for p in prices if p.first <= on and sub.applies(p)] or prices[:1])[-1]
+    later = [p for p in prices if p.first > base.first]
+    if (base.kind, base.amount) == ("fixed", 0) and later:
+        base = later[0]  # the price after a trial
     sub.prices = [p for p in prices if p.first < on]
     sub.end_dates = [e for e in sub.end_dates if e < on]
     sub.prices.append(replace(base, first=on, day=None, resumes=True, **new))

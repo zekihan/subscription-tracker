@@ -66,6 +66,8 @@ type traceStep struct {
 	Name   string     `json:"name"`
 	Other  string     `json:"other"`
 	Answer string     `json:"answer"`
+	Source string     `json:"source"`
+	Kind   string     `json:"kind"`
 	Seen   traceSeen  `json:"seen"`
 	New    struct {
 		Amount *int64 `json:"amount"`
@@ -246,7 +248,10 @@ func apply(t *testing.T, sub *Subscription, step *traceStep) {
 		applyAnswer(t, sub, step)
 	case "correct":
 		sub.Correct(sub.Find(step.Name), step.At, names, func(record *Record) {
-			record.On, record.Amount = step.On, step.Amount
+			record.On, record.Amount, record.Kind = step.On, step.Amount, step.Kind
+			if step.Source != record.Source {
+				record.Source, record.Currency, record.Original = step.Source, money.Home, nil
+			}
 		})
 	case "remove":
 		sub.RemoveCharges(step.At, sub.Find(step.Name))

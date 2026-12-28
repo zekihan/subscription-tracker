@@ -194,9 +194,15 @@ class Trace:
             return None
         on = min(old.on + day(self.rng.randint(1, 4)), self.today)
         amount = old.amount + self.rng.choice([0, 100])
-        if (on, amount) == (old.on, old.amount):
+        more = {}
+        if self.rng.random() < 0.3:
+            source = "statement" if old.source == "receipt" else "receipt"
+            more = {"source": source, "currency": "TRY", "original": None}
+        if self.rng.random() < 0.2:
+            more["kind"] = self.rng.choice(KINDS)
+        if (on, amount) == (old.on, old.amount) and not more:
             return None
-        new = rules.correct(self.sub, old, on=on, amount=amount)
+        new = rules.correct(self.sub, old, on=on, amount=amount, **more)
         new.name = old.name
         self.named(old, "c")
         return {
@@ -204,6 +210,8 @@ class Trace:
             "names": [old.name],
             "on": text(on),
             "amount": amount,
+            "source": new.source,
+            "kind": new.kind,
             "at": old.removed_at,
         }
 

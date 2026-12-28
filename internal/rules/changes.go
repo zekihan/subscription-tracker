@@ -208,9 +208,29 @@ func remove(now int64, records ...*Record) {
 	}
 }
 
+// lastPrice returns the price that applied last by a day, or the one after a
+// trial that ended before it cost anything.
+func (sub *Subscription) lastPrice(on date.Date) *Price {
+	ordered := sub.Ordered()
+	last := 0
+
+	for index, price := range ordered {
+		if price.First <= on && sub.Applies(price) {
+			last = index
+		}
+	}
+
+	if ordered[last].Free() && last+1 < len(ordered) {
+		last++
+	}
+
+	return ordered[last]
+}
+
 // Correct changes a record. It keeps its ID, its answers and the time it was
 // recorded. The earlier version stays as a removed copy, to recognize the same
-// mail, unless only the owner's remarks about it change.
+// mail, unless only the owner's remarks about it change. An answer that it is
+// the same charge as another one goes when they can't be any more.
 func (sub *Subscription) Correct(
 	record *Record,
 	now int64,
@@ -228,7 +248,25 @@ func (sub *Subscription) Correct(
 		sub.Charges[slices.Index(sub.Charges, record)] = &earlier
 	}
 
+	if earlier.Source != record.Source || earlier.refund() != record.refund() {
+		sub.unpair(record)
+	}
+
 	sub.Touch()
+}
+
+// unpair takes back that a record is the same charge as another one. Only a
+// receipt and a statement line of the same direction can be.
+func (sub *Subscription) unpair(record *Record) {
+	for _, other := range sub.Charges {
+		if other.Removed() || other.PairWith == "" {
+			continue
+		}
+
+		if other == record || other.PairWith == record.ID {
+			other.PairWith, other.Accepted = "", false
+		}
+	}
 }
 
 // RemoveCharges removes records, a receipt with its repeats.
@@ -301,7 +339,9 @@ func (sub *Subscription) ChangePrice(
 		there = nil
 	}
 
-	if there != nil && there.SameTerms(&price) && there.billingDay() == price.billingDay() {
+	monthly := price.Unit == UnitMonth || price.Unit == UnitYear
+	if there != nil && there.SameTerms(&price) &&
+		(!monthly || there.billingDay() == price.billingDay()) {
 		return there, false, nil
 	}
 
@@ -410,7 +450,34 @@ func (sub *Subscription) End(today date.Date, on *date.Date) (date.Date, error) 
 		end = *avoided
 	}
 
+	if restart != nil && end == *restart && (there != nil || sub.running(today) == nil) {
+		if before := sub.callOff(*restart); before != nil {
+			return *before, nil
+		}
+	}
+
 	return sub.addEnd(end), nil
+}
+
+// callOff removes a planned resumption with everything after it, and returns
+// the end date before it. Without one it changes nothing.
+func (sub *Subscription) callOff(restart date.Date) *date.Date {
+	before := slices.DeleteFunc(slices.Clone(sub.EndDates), func(end date.Date) bool {
+		return end >= restart
+	})
+	if len(before) == 0 {
+		return nil
+	}
+
+	sub.EndDates = before
+	sub.Prices = slices.DeleteFunc(slices.Clone(sub.Prices), func(price *Price) bool {
+		return price.First >= restart
+	})
+	sub.Touch()
+
+	last := slices.Max(before)
+
+	return &last
 }
 
 func (sub *Subscription) endOn(on date.Date) (date.Date, error) {
@@ -497,14 +564,7 @@ func (sub *Subscription) Resume(
 		return nil, ErrBeforeStart
 	}
 
-	price := *ordered[0]
-
-	for _, old := range ordered {
-		if old.First <= on {
-			price = *old
-		}
-	}
-
+	price := *sub.lastPrice(on)
 	price.ID, price.First, price.Resumes, price.Day = newID(), on, true, 0
 	terms(&price)
 
