@@ -1,0 +1,182 @@
+import { readFile } from "node:fs/promises";
+import { addExample, change, expect, openTab, row, snapshot, test } from "./fixtures.ts";
+
+test("shows the worked example of the design", async ({ page, signIn }) => {
+  await signIn();
+  await addExample(page);
+  const soFar = page.getByTestId("so-far");
+  const estimate = page.getByTestId("estimate");
+  await expect(soFar).toContainText("₺1.146,80");
+  await expect(soFar).toContainText("nothing more due");
+  await expect(estimate).toContainText("₺843,30");
+  await expect(estimate).toContainText("₺10.119,60 a year");
+  const subs = page.getByTestId("subscriptions").getByRole("listitem");
+  await expect(subs).toHaveText([/^AWS.*₺210,00/, /^Spotify.*₺99,90/, /^Netflix.*₺289,90/, /^VPN.*₺200,00/, /^Domain.*₺43,50/]);
+
+  const coming = page.getByRole("region", { name: "Coming up" });
+  await expect(coming.getByRole("listitem")).toHaveText([
+    /20Feb.*VPN.*every 2 years, cancel by 13 Feb.*₺4\.800,00\$96,00/, /10Dec.*Domain.*yearly.*₺522,00\$10,44/, /3 monthly charges in the next 30 days.*₺599,80/,
+  ]);
+  await coming.getByRole("button", { name: /3 monthly charges/ }).click();
+  await expect(coming.getByRole("listitem").filter({ hasText: "AWS" })).toContainText("about ₺210,00");
+
+  await page.getByRole("button", { name: "homelab", exact: true }).click();
+  await expect(estimate).toContainText("₺453,50");
+  await expect(subs).toHaveCount(3);
+
+  await openTab(page, "Costs");
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  const month = page.getByTestId("month");
+  await expect(month.getByRole("listitem")).toHaveText([
+    "Domain, yearly₺522,00", "Netflix₺289,90", "AWS₺235,00", "Spotify₺99,90", "Total₺1.146,80",
+  ]);
+  await page.getByRole("button", { name: /^November 2026/ }).click();
+  await expect(month).toContainText("Total₺519,80");
+  await page.getByRole("button", { name: /^February 2027, scheduled/ }).click();
+  await expect(month).toContainText("VPN, every 2 years₺4.800,00");
+  await page.getByLabel("Used by").selectOption("Mom");
+  await expect(month).toContainText("Total₺389,80");
+  await page.getByRole("button", { name: "A year earlier" }).click();
+  await expect(page.getByRole("heading", { name: "February 2026, actual" })).toBeVisible();
+  await expect(month).toContainText("Total₺99,90");
+});
+
+test("adds a subscription and offers what is there already", async ({ page, signIn }) => {
+  await signIn();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add subscription" });
+  await add.getByLabel("Name", { exact: true }).fill("Music");
+  await add.getByLabel("Amount").fill("1.299,9");
+  await add.getByRole("button", { name: "Yearly" }).click();
+  await add.getByLabel("First charge date").fill("2026-02-28");
+  await add.getByLabel("Bills on day").selectOption("31");
+  await add.getByText("Trial, end date and more").click();
+  await add.getByLabel("Tags").fill("family, music");
+  await add.getByLabel("Notes").fill("https://music.example.com/plan");
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Music" })).toBeVisible();
+  await expect(page.getByTestId("lead")).toContainText("₺108,33");
+  await expect(page.getByTestId("lead")).toContainText("₺1.299,90 per year");
+  await expect(page.getByRole("link", { name: "https://music.example.com/plan" })).toBeVisible();
+  const [music] = (await snapshot(page)).subscriptions;
+  expect(music).toMatchObject({ name: "Music", tags: ["family", "music"], price: { interval_unit: "year", billing_day: 31, first_charge_on: "2026-02-28" } });
+
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await add.getByLabel("Name", { exact: true }).fill("Music Student");
+  await expect(add.getByText("Similar: Music")).toBeVisible();
+  await add.getByLabel("Amount").fill("twelve");
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(add.getByRole("alert")).toContainText("“twelve” is not an amount in TRY");
+  await add.getByLabel("Amount").fill("12");
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(add.getByRole("alert")).toContainText("There is a similar one");
+  await add.getByLabel("This is a second one").check();
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Music Student" })).toBeVisible();
+  expect((await snapshot(page)).subscriptions).toHaveLength(2);
+});
+
+test("changes a price, records a statement line, ends and resumes, each with undo", async ({ page, signIn }) => {
+  await signIn();
+  await addExample(page);
+  const soFar = page.getByTestId("so-far");
+  const estimate = page.getByTestId("estimate");
+  const back = () => page.getByRole("button", { name: "Back" }).click();
+  const undo = async () => {
+    await page.locator(".toast").getByRole("button", { name: "Undo" }).last().click();
+    await expect(page.locator(".toast").filter({ hasText: "Undone" })).toBeVisible();
+  };
+
+  await row(page, "AWS").click();
+  await page.getByRole("button", { name: "Record charge" }).click();
+  const record = page.getByRole("dialog", { name: "AWS: record charge" });
+  await record.getByRole("button", { name: "Card statement" }).click();
+  await record.getByLabel("Date", { exact: true }).fill("2026-12-04");
+  await record.getByLabel("Amount", { exact: true }).fill("242,38");
+  await record.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(page.getByTestId("charges").getByRole("listitem").first()).toHaveText("4 Decemberon the card statement, $4,70₺242,38");
+  await back();
+  await expect(soFar).toContainText("₺1.154,18");
+  await expect(estimate).toContainText("₺843,30");
+  await undo();
+  await expect(soFar).toContainText("₺1.146,80");
+
+  await row(page, "Netflix").click();
+  await page.getByRole("button", { name: "Mark as cancelled" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Mark as cancelled" }).click();
+  await expect(page.getByTestId("lead")).toContainText("until it ends on 14 January");
+  await page.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByTestId("lead")).toContainText("next charge 14 January");
+  await undo();
+  await expect(page.getByTestId("lead")).toContainText("until it ends on 14 January");
+
+  await back();
+  await row(page, "Spotify").click();
+  await page.getByRole("button", { name: "Change price" }).click();
+  const price = page.getByRole("dialog", { name: "Spotify: change price" });
+  await price.getByLabel("Amount").fill("119,90");
+  await price.getByLabel("From", { exact: true }).fill("2026-11-20");
+  await price.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("lead")).toContainText("Since 5 December 2026₺119,90");
+  await back();
+  await expect(soFar).toContainText("₺1.166,80");
+  await expect(estimate).toContainText("₺863,30");
+
+  await openTab(page, "Settings");
+  await page.getByRole("button", { name: /^History/ }).click();
+  const history = page.getByTestId("history").getByRole("listitem");
+  await expect(history.first()).toContainText("Spotify: ₺119,90, monthly from 5 December");
+  await history.first().getByRole("button", { name: "Undo" }).click();
+  await expect(history.first()).toContainText(/undone|undid/i);
+  await back();
+  await openTab(page, "Home");
+  await expect(estimate).toContainText("₺843,30");
+});
+
+test("clears the lines to check", async ({ page, signIn }) => {
+  await signIn();
+  const ids = await addExample(page);
+  await change(page, "record_charges", { id: ids.Domain, charges: [{ date: "2026-07-01", amount: "10.44", currency: "USD" }] });
+  await change(page, "record_charges", { id: ids.Spotify, charges: [{ date: "2026-12-05", amount: "109.90", currency: "TRY" }] });
+  await page.reload();
+  const list = page.getByTestId("to-check");
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+
+  await list.getByRole("button", { name: "Dismiss" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await list.getByRole("button", { name: "Change price" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(row(page, "Spotify")).toContainText("₺109,90");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+
+  await list.getByRole("button", { name: "Move" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Add a new card" }).click();
+  const added = page.getByRole("dialog", { name: "Add payment method" });
+  await added.getByLabel("Name").fill("New card");
+  await added.getByLabel("Last four digits").fill("5678");
+  await added.getByRole("button", { name: "Add" }).click();
+  await page.getByRole("dialog", { name: "Move subscriptions" }).getByRole("button", { name: "Move" }).click();
+  await expect(list).toHaveCount(0);
+
+  await row(page, "Domain").click();
+  await page.getByText("Removed charges").click();
+  await page.getByRole("button", { name: "Count it" }).click();
+  await expect(page.getByTestId("charges").getByRole("listitem")).toHaveCount(3);
+});
+
+test("exports everything and opens pages by their address", async ({ page, signIn }) => {
+  await signIn();
+  const ids = await addExample(page);
+  await openTab(page, "Settings");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  expect(download.suggestedFilename()).toMatch(/^subscription-tracker.*\.json$/);
+  const exported = JSON.parse(await readFile(await download.path(), "utf8")) as { subscriptions: unknown[] };
+  expect(exported.subscriptions).toHaveLength(5);
+  await page.goto(`/subscriptions/${ids.VPN}`);
+  await expect(page.getByRole("heading", { name: "VPN" })).toBeVisible();
+  await expect(page.getByTestId("lead")).toContainText("Cancel by 13 February to avoid the charge on 20 February");
+  await page.goto("/costs");
+  await expect(page.getByTestId("month")).toContainText("Total₺1.146,80");
+});
