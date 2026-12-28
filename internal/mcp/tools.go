@@ -402,11 +402,13 @@ func otherTools() []tool {
 			description: "Add a card, PayPal, a bank transfer or an app store, or change the one with an ID, such as the new expiry date of a " +
 				"renewed card. Never more of a card number than its last four digits.",
 			input: object(map[string]any{
-				"id":          text("Only to change an existing one."),
-				"name":        text("1-60 characters, used once, e.g. \"Main card\"."),
+				"id": text("Only to change an existing one."),
+				"name": text(
+					"1-60 characters, used once, e.g. \"Main card\". Required without an id.",
+				),
 				"last_digits": nullable(text("The last four digits of a card.")),
 				"expires":     nullable(text("Month on the card as YYYY-MM.")),
-			}, "name"),
+			}),
 		},
 		{
 			name: "move_subscriptions",

@@ -48,6 +48,9 @@ func (source *fakeRates) Missing(
 func (source *fakeRates) Update(ctx context.Context, needs rates.Needs) error {
 	source.calls++
 
+	// The race detector makes this slower than the service waits for rates.
+	ctx = context.WithoutCancel(ctx)
+
 	return source.store.Write(ctx, func(ctx context.Context, tx *store.Tx) error {
 		for currency, from := range needs {
 			rate, ok := source.known[currency]
