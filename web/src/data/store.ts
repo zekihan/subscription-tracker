@@ -1,8 +1,8 @@
-import { ApiError, downloadExport, getHistory, getSimilar, getSnapshot, postLogout, postOp } from "./api.ts";
+import { ApiError, downloadExport, getHistory, getMe, getSimilar, getSnapshot, postLogout, postOp } from "./api.ts";
 import type { Op } from "./api.ts";
 import { clearLocal, finishPendingLogout, openTrackerDB, readLocal, readPendingLogout, writeLocal } from "./db.ts";
 import type { LocalState, TrackerDB } from "./db.ts";
-import type { HistoryPage, OpResponse, Snapshot, Subscription } from "../types.ts";
+import type { HistoryPage, Me, OpResponse, Snapshot, Subscription } from "../types.ts";
 
 export interface Toast {
   id: string;
@@ -369,21 +369,35 @@ export class Store {
     if (await finishPendingLogout(db, generation)) throw new Error("another sign-out is pending");
   }
 
-  async exportJSON(): Promise<void> {
+  /** Asks for something beside the snapshot. The end of the session ends it here too. */
+  private async ask<T>(request: () => Promise<T>): Promise<T> {
     try {
-      await downloadExport();
-    } catch {
-      this.pushToast("The export could not be downloaded.");
+      return await request();
+    } catch (error) {
+      await this.isSignedOut(error);
+      throw error;
     }
   }
 
+  async exportJSON(): Promise<void> {
+    try {
+      await this.ask(downloadExport);
+    } catch {
+      if (!this.state.signedOut) this.pushToast("The export could not be downloaded.");
+    }
+  }
+
+  fetchMe(): Promise<Me> {
+    return this.ask(getMe);
+  }
+
   fetchHistory(cursor: string, subscriptionId?: string): Promise<HistoryPage> {
-    return getHistory(cursor, subscriptionId);
+    return this.ask(() => getHistory(cursor, subscriptionId));
   }
 
   async fetchSimilar(name: string): Promise<Subscription[]> {
     try {
-      return this.state.online ? await getSimilar(name) : [];
+      return this.state.online ? await this.ask(() => getSimilar(name)) : [];
     } catch {
       return [];
     }

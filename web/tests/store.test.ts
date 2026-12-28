@@ -56,6 +56,26 @@ test("opens the stored copy without a connection and turns changes off", async t
   assert.equal(calls.mock.callCount(), 0);
 });
 
+test("the end of the session is noticed by every request", async t => {
+  let ended = false;
+  answers(t, () => (ended ? new Response(null, { status: 401 }) : Response.json(first)));
+  for (const ask of [
+    (store: Store) => store.fetchMe(), (store: Store) => store.fetchHistory(""), (store: Store) => store.fetchSimilar("x"),
+    (store: Store) => store.exportJSON(),
+  ]) {
+    ended = false;
+    const store = new Store();
+    await store.startup();
+    assert.deepEqual(await stored(), first);
+    ended = true;
+    await ask(store).catch(() => undefined);
+    assert.equal(store.getState().signedOut, true, String(ask));
+    assert.equal(store.getState().snapshot, null);
+    assert.deepEqual(store.getState().toasts, []);
+    assert.equal(await stored(), null);
+  }
+});
+
 test("shows the stored copy when the server can't be reached, and recovers", async t => {
   const db = await openTrackerDB();
   await writeLocal(db, first);

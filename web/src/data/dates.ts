@@ -82,14 +82,22 @@ export function isLastOfMonth(date: string): boolean {
   return dayNumber(`${addMonths(monthOf(date), 1)}-01`) - dayNumber(date) === 1;
 }
 
-/** An instant as "today 09:02" or "20 December 21:14" in the owner's time zone. */
-export function timeText(instant: string, zone: string, today: string): string {
+function inZone(instant: Date, zone: string): { date: string; time: string } {
   const format = new Intl.DateTimeFormat("en-GB", {
     timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   });
-  const found = Object.fromEntries(format.formatToParts(new Date(instant)).map(part => [part.type, part.value]));
-  const date = `${found.year}-${found.month}-${found.day}`;
-  const time = `${found.hour}:${found.minute}`;
+  const found = Object.fromEntries(format.formatToParts(instant).map(part => [part.type, part.value]));
+  return { date: `${found.year}-${found.month}-${found.day}`, time: `${found.hour}:${found.minute}` };
+}
+
+/** The current day in the owner's time zone, for a stored copy whose own day may be long ago. */
+export function currentDay(zone: string): string {
+  return inZone(new Date(), zone).date;
+}
+
+/** An instant as "today 09:02" or "20 December 21:14" in the owner's time zone. */
+export function timeText(instant: string, zone: string, today: string): string {
+  const { date, time } = inZone(new Date(instant), zone);
   if (date === today) return `today ${time}`;
   if (dayNumber(today) - dayNumber(date) === 1) return `yesterday ${time}`;
   return `${longDate(date, today)} ${time}`;

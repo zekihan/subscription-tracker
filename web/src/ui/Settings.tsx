@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type React from "react";
-import { timeText } from "../data/dates.ts";
-import { getMe, getStore } from "../data/index.ts";
+import { currentDay, timeText } from "../data/dates.ts";
+import { getStore } from "../data/index.ts";
 import { Quick } from "./Quick.tsx";
 import { navigate } from "./route.ts";
 import { useApp } from "./shared.tsx";
@@ -14,7 +14,7 @@ export function Settings(): React.JSX.Element {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void getMe().then(setMe).catch(() => setMe(null));
+    void getStore().fetchMe().then(setMe).catch(() => setMe(null));
   }, []);
 
   async function exportJSON(): Promise<void> {
@@ -90,7 +90,7 @@ export function History({ subscriptionId }: { subscriptionId?: string }): React.
         <ul className="card rows" data-testid="history">
           {shown.map(change => (
             <li key={change.id} className="row">
-              <span className="n">{change.text}<small>{change.by === "PWA" ? "you" : change.by}, {timeText(change.at, snapshot.time_zone, snapshot.today)}</small></span>
+              <span className="n">{change.text}<small>{change.by === "PWA" ? "you" : change.by}, {timeText(change.at, snapshot.time_zone, currentDay(snapshot.time_zone))}</small></span>
               {change.can_undo
                 ? <Quick type="undo" input={{ change_id: change.id }} seen={[]} label="Undo" done="Undone" />
                 : <span className="gone">changed since</span>}

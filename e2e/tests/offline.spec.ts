@@ -13,6 +13,9 @@ test("shows the stored copy offline, read-only, and catches up afterwards", asyn
   const reload = await page.reload();
   expect(reload?.fromServiceWorker()).toBe(true);
   await expect(page.getByTestId("offline")).toHaveText("You are offline. This is from today 09:00.");
+  await page.clock.setFixedTime("2027-01-20T10:00:00+03:00");
+  await page.reload();
+  await expect(page.getByTestId("offline")).toHaveText("You are offline. This is from 28 December 2026 09:00.");
   await expect(page.getByTestId("estimate")).toContainText("₺843,30");
   await expect(page.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Move" })).toBeDisabled();
@@ -93,6 +96,23 @@ test("signing out clears every tab and the stored copy", async ({ page, context,
   await other.reload();
   await expect(other.getByText("there is no copy on this device yet")).toBeVisible();
   await expect(other.getByText("Netflix")).toHaveCount(0);
+});
+
+test("deletes the copy when the history finds that the session has ended", async ({ page, context, signIn }) => {
+  await signIn();
+  await addExample(page);
+  await row(page, "Spotify").click();
+  await context.clearCookies();
+  await page.getByRole("button", { name: "History" }).click();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+  const stored = await page.evaluate(() => new Promise(resolve => {
+    const opening = indexedDB.open("subscription-tracker");
+    opening.onsuccess = () => {
+      const reading = opening.result.transaction("snapshot").objectStore("snapshot").getAll();
+      reading.onsuccess = () => resolve(reading.result.length);
+    };
+  }));
+  expect(stored).toBe(0);
 });
 
 test("deletes the copy when the session has ended on the server", async ({ page, context, signIn }) => {

@@ -3,7 +3,7 @@ import type React from "react";
 import type { ReactNode } from "react";
 import { canChange, gateFor, getStore } from "../data/index.ts";
 import type { Gate, StoreState } from "../data/index.ts";
-import { timeText } from "../data/dates.ts";
+import { currentDay, timeText } from "../data/dates.ts";
 import { newOp } from "../data/index.ts";
 import { Costs } from "./Costs.tsx";
 import { Detail } from "./Detail.tsx";
@@ -105,7 +105,7 @@ function Main({ state }: { state: Loaded }): React.JSX.Element {
         )}
         {!editable && (
           <p className="banner" role="status" data-testid="offline">
-            <span>{state.online ? "The server can't be reached." : "You are offline."} This is from {timeText(snapshot.generated_at, snapshot.time_zone, snapshot.today)}.</span>
+            <span>{state.online ? "The server can't be reached." : "You are offline."} This is from {timeText(snapshot.generated_at, snapshot.time_zone, currentDay(snapshot.time_zone))}.</span>
             {state.online && <button type="button" className="link" onClick={() => void getStore().refresh()}>Try again</button>}
           </p>
         )}

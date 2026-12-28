@@ -136,6 +136,8 @@ export const test = base.extend<{ signIn: () => Promise<void> }, { provider: Pro
 
   signIn: async ({ page }, use) => {
     await use(async () => {
+      // The day of the server.
+      await page.clock.setFixedTime("2026-12-28T09:00:00+03:00");
       await page.goto("/");
       await page.getByRole("link", { name: "Sign in" }).click();
       await expect(page.getByRole("navigation", { name: "Screens" })).toBeVisible();
