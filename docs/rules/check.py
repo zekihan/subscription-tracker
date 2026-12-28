@@ -956,6 +956,17 @@ change_price(s, D(2027, 1, 20), move=True)
 eq("nothing was taken on the old day", month(s, 2027, 1, D(2027, 2, 1)), 9990)
 s = plan(amount=10000, cur="TRY", first=D(2026, 1, 24))
 for entry in (
+s = plan(V, None, "TRY", D(2026, 10, 20))
+for entry in (receipt(D(2026, 11, 20), 10000, "TRY"), receipt(D(2026, 12, 20), 0, "TRY")):
+    record(s, entry)
+change_price(s, D(2027, 1, 3), move=True)
+eq("a 0 on a date that moved is no bill", s.monthly_estimate(today), 10000)
+s = plan(F, 9990, "TRY", D(2025, 6, 5))
+end(s, today, D(2027, 3, 5))
+change_price(s, D(2027, 1, 5), amount=11990)
+eq("a new price before the end", (s.status(today), s.end_date(today)), ("ending", D(2027, 3, 5)))
+resume(s, D(2027, 5, 5))
+eq("and a planned restart after it", s.status(today), "active")
     line(D(2026, 1, 28), 10000),
     receipt(D(2026, 1, 29), 10000, "TRY", "extra"),
     line(D(2026, 1, 31), 10000, kind="extra"),

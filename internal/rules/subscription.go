@@ -513,7 +513,8 @@ func (sub *Subscription) Expected(price *Price) *int64 {
 
 	for _, charge := range sub.Counted() {
 		on := sub.BillingDate(charge)
-		if on == nil || *on < since || *on >= until {
+		// A 0 on a date that moved is no bill.
+		if on == nil || *on < since || *on >= until || sub.moved(Billing{On: *on, Price: price}) {
 			continue
 		}
 
@@ -604,7 +605,8 @@ func (sub *Subscription) Status(today date.Date) string {
 		return StatusTrial
 	}
 
-	if _, ends := sub.Stop(now); ends && len(later) == 0 {
+	goesOn := slices.ContainsFunc(later, func(price *Price) bool { return price.Resumes })
+	if sub.EndDate(today) != nil && !goesOn {
 		return StatusEnding
 	}
 

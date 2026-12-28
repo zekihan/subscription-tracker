@@ -531,7 +531,8 @@ class Subscription:
         bills: dict[date, Fraction] = {}
         for c in self.charges():
             on = self.billing_date(c)
-            if on and since <= on < until:
+            # A 0 on a date that moved is no bill.
+            if on and since <= on < until and not self.moved(on, price):
                 bills[on] = bills.get(on, Fraction(0)) + c.amount_in(price.currency)
         if not bills:
             return price.amount
@@ -564,7 +565,8 @@ class Subscription:
             )
         if now.kind == "fixed" and now.amount == 0 and later:
             return "trial"
-        return "ending" if self.stop(now)[1] and not later else "active"
+        goes_on = [p for p in later if p.resumes]
+        return "ending" if self.end_date(today) and not goes_on else "active"
 
     def ended(self, today: date) -> bool:
         return self.status(today) == "ended"

@@ -1010,3 +1010,25 @@ func TestUnknownRates(t *testing.T) {
 	check(t, "can't be compared", sub.Differs(day(today)) == nil, true)
 	check(t, "has no cost", sub.Cost(sub.Counted()[0]) == nil, true)
 }
+
+func TestZeroOnADateThatMoved(t *testing.T) {
+	t.Parallel()
+
+	sub := variable("2026-10-20", "TRY")
+	record(sub, receiptIn("2026-11-20", 10000, "TRY"))
+	record(sub, receiptIn("2026-12-20", 0, "TRY"))
+	accept(t, "move", change(sub, "2027-01-03", true, same))
+	check(t, "it is no bill", *sub.MonthlyEstimate(day(today)), int64(10000))
+}
+
+func TestNewPriceBeforeTheEnd(t *testing.T) {
+	t.Parallel()
+
+	sub := withPrices(monthly("2025-06-05", 9990, "TRY"))
+	endOf(t, sub, today, "2027-03-05")
+	accept(t, "increase", change(sub, "2027-01-05", false, amountOf(11990)))
+	check(t, "it is ending", sub.Status(day(today)), StatusEnding)
+	check(t, "on that day", orNone(sub.EndDate(day(today))), "2027-03-05")
+	resume(t, sub, "2027-05-05", same)
+	check(t, "with a planned restart it isn't", sub.Status(day(today)), StatusActive)
+}

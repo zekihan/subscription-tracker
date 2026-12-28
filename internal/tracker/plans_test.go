@@ -140,3 +140,22 @@ func TestLateRatesAreAskedForAgain(t *testing.T) {
 		t.Errorf("woken before the change was there to be seen: %v", source.woken)
 	}
 }
+
+func TestResumingWithANewPriceBeforeTheEnd(t *testing.T) {
+	t.Parallel()
+
+	fixture := example(t)
+	fixture.must(OpEndSubscription, `{"id":"{spotify}","ends_on":"2027-03-05"}`)
+	fixture.check(
+		fixture.must(OpChangePrice, `{"id":"{spotify}","amount":"119.90","from":"2027-01-05"}`),
+		map[string]any{
+			"subscription.status": "ending", "subscription.ends_on": "2027-03-05",
+		},
+	)
+	fixture.check(fixture.must(OpResumeSubscription, `{"id":"{spotify}"}`), map[string]any{
+		"subscription.status": "active", "subscription.ends_on": nil, "changed": true,
+	})
+	fixture.check(fixture.must("get_subscription", `{"id":"{spotify}"}`), map[string]any{
+		"subscription.prices.0.amount.text": "119,90 TRY", "subscription.prices.0.applies": true,
+	})
+}
