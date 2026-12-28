@@ -334,6 +334,7 @@ an earlier date appears. A stored rate never changes.
   shown in its own currency beside the TRY total and named as not converted. No past
   charge is converted at the rate of another time.
 - If fetching fails, estimates use the last stored rate and show its date.
+- An amount of 0 needs no rate.
 
 ### Price changes and corrections
 

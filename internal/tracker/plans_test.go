@@ -159,3 +159,17 @@ func TestResumingWithANewPriceBeforeTheEnd(t *testing.T) {
 		"subscription.prices.0.amount.text": "119,90 TRY", "subscription.prices.0.applies": true,
 	})
 }
+
+func TestCanceledTrialWithoutARate(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("trial", `{"name":"Editor","amount":"20","currency":"EUR","interval_unit":"month",
+		"trial_started_on":"2026-12-20","first_charge_on":"2027-01-20"}`)
+	fixture.check(fixture.must(OpEndSubscription, `{"id":"{trial}"}`), map[string]any{
+		"subscription.estimated_monthly.minor": float64(0), "subscription.unknown": nil,
+	})
+	fixture.check(fixture.must("get_overview", `{}`), map[string]any{
+		"unknown.len": 0, "not_converted.len": 0, "so_far.minor": float64(0),
+	})
+}

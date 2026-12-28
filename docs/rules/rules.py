@@ -39,6 +39,8 @@ def rate(currency: str, _on: date | None) -> Fraction:
 
 def exact(amount: int, source: str, target: str, on: date | None = None) -> Fraction:
     """An amount in smallest units of source, in smallest units of target."""
+    if amount == 0:
+        return Fraction(0)  # needs no rate
     whole = (
         Fraction(amount, 10 ** DECIMALS.get(source, 2))
         * rate(source, on)

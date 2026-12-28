@@ -166,6 +166,10 @@ func (price *Price) reach() int {
 }
 
 func convert(amount *big.Rat, source, target string, sourceRate, targetRate *big.Rat) *big.Rat {
+	if amount.Sign() == 0 {
+		return new(big.Rat)
+	}
+
 	if sourceRate == nil || targetRate == nil {
 		return nil
 	}

@@ -1011,6 +1011,18 @@ func TestUnknownRates(t *testing.T) {
 	check(t, "has no cost", sub.Cost(sub.Counted()[0]) == nil, true)
 }
 
+func TestZeroNeedsNoRate(t *testing.T) {
+	t.Parallel()
+
+	sub := withPrices(monthly("2026-12-20", 0, "GBP"), monthly("2027-01-20", 1000, "GBP"))
+	check(t, "a trial without a rate", sub.MonthlyEstimate(day(today)) == nil, true)
+	endOf(t, sub, today)
+	check(t, "costs nothing once it is canceled", *sub.MonthlyEstimate(day(today)), int64(0))
+	check(t, "nor does a 0", *sub.AtLatestRate(0, "GBP"), int64(0))
+	record(sub, receiptIn("2026-12-20", 0, "GBP"))
+	check(t, "or a receipt over 0", *sub.Cost(sub.Counted()[0]), int64(0))
+}
+
 func TestZeroOnADateThatMoved(t *testing.T) {
 	t.Parallel()
 
