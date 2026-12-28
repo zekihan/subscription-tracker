@@ -171,7 +171,7 @@ func (svc *Service) MoveSubscriptions(ctx context.Context, input *MoveInput) (Mo
 		}
 
 		if len(ids) == 0 {
-			output.Changed, err = current.movedBefore(ctx)
+			output.Changed, err = current.unchanged(ctx, callerOf(ctx), OpMoveSubscriptions)
 
 			return output, err
 		}
@@ -182,21 +182,6 @@ func (svc *Service) MoveSubscriptions(ctx context.Context, input *MoveInput) (Mo
 
 		return output, err
 	})
-}
-
-// movedBefore names the move that a repeated call already made.
-func (current *state) movedBefore(ctx context.Context) (Changed, error) {
-	actor := callerOf(ctx).Actor
-
-	latest, err := current.tx.LatestChange(ctx, actor)
-	if err != nil || latest == nil {
-		return Changed{
-			ChangeID: nil,
-			Changed:  false,
-		}, err //nolint:wrapcheck // write adds the context.
-	}
-
-	return current.unchanged(ctx, actor, OpMoveSubscriptions, latest.SubscriptionIDs)
 }
 
 // RemoveMethodOutput names the removed payment method and what it paid for.

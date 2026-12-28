@@ -15,26 +15,29 @@ const (
 // Change is a history entry.
 type Change struct {
 	// Undoes is the ID of the entry that this one reverted.
-	Undoes          *string      `db:"undoes"`
-	ID              string       `db:"id"`
-	Actor           string       `db:"actor"`
-	Op              string       `db:"op"`
-	Text            string       `db:"text"`
-	Body            string       `db:"body"`
+	Undoes *string `db:"undoes"`
+	ID     string  `db:"id"`
+	Actor  string  `db:"actor"`
+	Op     string  `db:"op"`
+	Text   string  `db:"text"`
+	Body   string  `db:"body"`
+	// Request identifies the input, to recognize it when it is repeated.
+	Request         string       `db:"request"`
 	SubscriptionIDs List[string] `db:"subscription_ids"`
 	Seq             int64        `db:"seq"`
 	CreatedAt       int64        `db:"created_at"`
 }
 
-const changeColumns = "seq, id, actor, op, text, subscription_ids, undoes, body, created_at"
+const changeColumns = "seq, id, actor, op, text, subscription_ids, undoes, body, request, created_at"
 
 // AddChange appends a history entry.
 func (tx *Tx) AddChange(ctx context.Context, change *Change) error {
 	return tx.exec(ctx, `
-		INSERT INTO changes (id, actor, op, text, subscription_ids, undoes, body, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO changes (id, actor, op, text, subscription_ids, undoes, body,
+			request, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		change.ID, change.Actor, change.Op, change.Text, change.SubscriptionIDs, change.Undoes,
-		change.Body, change.CreatedAt)
+		change.Body, change.Request, change.CreatedAt)
 }
 
 // Change returns an entry by its ID, or nil.

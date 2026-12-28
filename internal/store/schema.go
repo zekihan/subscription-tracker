@@ -102,4 +102,5 @@ var Migrations = []string{
 		last_on TEXT NOT NULL
 	) WITHOUT ROWID;
 	` + oidcauth.Migration,
+	`ALTER TABLE changes ADD COLUMN request TEXT NOT NULL DEFAULT '';`,
 }

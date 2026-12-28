@@ -73,9 +73,7 @@ func (svc *Service) AddSubscription(ctx context.Context, input *AddInput) (AddOu
 		if there := current.sameSubscription(sub); there != nil {
 			view := current.view(there)
 			output.Subscription = &view
-			output.Changed, err = current.unchanged(
-				ctx, callerOf(ctx).Actor, OpAddSubscription, []string{there.row.ID},
-			)
+			output.Changed, err = current.unchanged(ctx, callerOf(ctx), OpAddSubscription)
 
 			return output, err
 		}

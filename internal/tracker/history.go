@@ -59,7 +59,7 @@ func (current *state) commit(
 func (current *state) commitUndo(
 	ctx context.Context, op, text string, undoes *string, subscriptionIDs []string,
 ) (Changed, error) {
-	actor := callerOf(ctx).Actor
+	caller := callerOf(ctx)
 	after := current.flatten()
 
 	edits, err := current.save(ctx, after)
@@ -68,7 +68,7 @@ func (current *state) commitUndo(
 	}
 
 	if len(edits) == 0 {
-		return current.unchanged(ctx, actor, op, subscriptionIDs)
+		return current.unchanged(ctx, caller, op)
 	}
 
 	body, err := json.Marshal(edits)
@@ -77,7 +77,8 @@ func (current *state) commitUndo(
 	}
 
 	change := &store.Change{
-		Undoes: undoes, ID: newID(), Actor: actor, Op: op, Text: text, Body: string(body),
+		Undoes: undoes, ID: newID(), Actor: caller.Actor, Op: op, Text: text,
+		Body: string(body), Request: caller.Input,
 		SubscriptionIDs: subscriptionIDs, Seq: 0, CreatedAt: current.stamp,
 	}
 
@@ -91,16 +92,15 @@ func (current *state) commitUndo(
 	return Changed{ChangeID: &change.ID, Changed: true}, nil
 }
 
-func (current *state) unchanged(
-	ctx context.Context, actor, op string, subscriptionIDs []string,
-) (Changed, error) {
-	latest, err := current.tx.LatestChange(ctx, actor)
+// unchanged returns the caller's latest change when this is the same request
+// again, because its answer was lost.
+func (current *state) unchanged(ctx context.Context, caller Caller, op string) (Changed, error) {
+	latest, err := current.tx.LatestChange(ctx, caller.Actor)
 	if err != nil {
 		return Changed{}, fmt.Errorf("read latest change: %w", err)
 	}
 
-	if latest == nil || latest.Op != op ||
-		!slices.Equal([]string(latest.SubscriptionIDs), subscriptionIDs) ||
+	if latest == nil || latest.Op != op || latest.Request != caller.Input ||
 		current.now.Sub(time.UnixMicro(latest.CreatedAt)) > repeatWithin {
 		return noChange(), nil
 	}

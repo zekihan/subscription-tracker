@@ -56,29 +56,49 @@ type Caller struct {
 	OpID  string
 	// Request identifies what an op ID was used for.
 	Request string
+	// Input identifies the operation's input, however it was written.
+	Input string
 }
 
 type callerKey struct{}
 
 // WithActor names who makes the requests of a context.
 func WithActor(ctx context.Context, actor string) context.Context {
-	return context.WithValue(ctx, callerKey{}, Caller{Actor: actor, OpID: "", Request: ""})
+	return context.WithValue(ctx, callerKey{}, Caller{
+		Actor: actor, OpID: "", Request: "", Input: "",
+	})
 }
 
 // WithOp is WithActor for a request that can be repeated: with the same ID and
 // input it is applied once.
 func WithOp(ctx context.Context, actor, opID, op string, input []byte) context.Context {
-	sum := sha256.Sum256(append([]byte(op+"\n"), input...))
-
 	return context.WithValue(ctx, callerKey{}, Caller{
-		Actor: actor, OpID: opID, Request: hex.EncodeToString(sum[:]),
+		Actor: actor, OpID: opID, Request: digest(append([]byte(op+"\n"), input...)), Input: "",
 	})
+}
+
+func withInput(ctx context.Context, input any) (context.Context, error) {
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		return nil, fmt.Errorf("encode input: %w", err)
+	}
+
+	caller := callerOf(ctx)
+	caller.Input = digest(encoded)
+
+	return context.WithValue(ctx, callerKey{}, caller), nil
+}
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
+
+	return hex.EncodeToString(sum[:])
 }
 
 func callerOf(ctx context.Context) Caller {
 	caller, ok := ctx.Value(callerKey{}).(Caller)
 	if !ok {
-		return Caller{Actor: ActorAgent, OpID: "", Request: ""}
+		return Caller{Actor: ActorAgent, OpID: "", Request: "", Input: ""}
 	}
 
 	return caller
@@ -138,11 +158,14 @@ func write[Out any](
 
 	// Without the rates the change is saved as well, and what it can't convert
 	// is named. The fetcher remembers the failure and tries again later.
-	if svc.rates.Update(waiting, needs) != nil {
-		svc.rates.Wake()
-	}
+	late := svc.rates.Update(waiting, needs) != nil
 
 	output, _, err = attempt(ctx, svc, run, false)
+
+	if late {
+		// Only now are the needs of the change there to be seen.
+		svc.rates.Wake()
+	}
 
 	return output, unwrapped(err)
 }

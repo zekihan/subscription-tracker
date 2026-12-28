@@ -1,0 +1,142 @@
+//nolint:forcetypeassert // A wrong shape fails the test.
+package tracker
+
+import (
+	"context"
+	"testing"
+
+	"github.com/zekihan/subscription-tracker/internal/rates"
+	"github.com/zekihan/subscription-tracker/internal/store"
+)
+
+func TestResumingAtTheLastPrice(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05"}`)
+	fixture.must(OpChangePrice, `{"id":"{plan}","amount":"200","from":"2026-06-05"}`)
+	fixture.must(OpEndSubscription, `{"id":"{plan}","ends_on":"2026-04-05"}`)
+	fixture.check(
+		fixture.must(OpResumeSubscription, `{"id":"{plan}","first_charge_on":"2026-12-20"}`),
+		map[string]any{"subscription.price.amount.text": "100,00 TRY"},
+	)
+
+	// A trial that ended before it cost anything goes on at the price after it.
+	fixture.add("trial", `{"name":"Trial","amount":"50","interval_unit":"month",
+		"trial_started_on":"2026-10-01","first_charge_on":"2026-11-01","ends_on":"2026-10-20"}`)
+	fixture.check(
+		fixture.must(OpResumeSubscription, `{"id":"{trial}","first_charge_on":"2026-10-25"}`),
+		map[string]any{"subscription.price.amount.text": "50,00 TRY"},
+	)
+}
+
+func TestCallingOffAResumption(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.add("plan", `{"name":"Plan","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05","ends_on":"2027-02-05"}`)
+	fixture.must(OpResumeSubscription, `{"id":"{plan}","first_charge_on":"2027-05-05"}`)
+	fixture.check(fixture.must(OpEndSubscription, `{"id":"{plan}"}`), map[string]any{
+		"ends_on": "2027-02-05", "still_charged.len": 1, "subscription.ends_on": "2027-02-05",
+		"subscription.status": "ending", "changed": true,
+	})
+	fixture.check(fixture.must(OpResumeSubscription, `{"id":"{plan}"}`), map[string]any{
+		"subscription.ends_on": nil, "subscription.status": "active",
+	})
+
+	fixture.add("paused", `{"name":"Paused","amount":"100","interval_unit":"month",
+		"first_charge_on":"2026-01-05","ends_on":"2026-10-05"}`)
+	fixture.must(OpResumeSubscription, `{"id":"{paused}","first_charge_on":"2027-03-05"}`)
+	fixture.check(fixture.must(OpEndSubscription, `{"id":"{paused}"}`), map[string]any{
+		"ends_on": "2026-10-05", "still_charged.len": 0, "subscription.status": "ended",
+	})
+	fixture.check(fixture.must("list_history", `{"limit":1}`),
+		map[string]any{"changes.0.text": "Paused: ended on 5 October"})
+}
+
+func TestChangeIDOfARepeatedRequest(t *testing.T) {
+	t.Parallel()
+
+	fixture := example(t)
+	line := `{"id":"{aws}","charges":[
+		{"source":"statement","amount":"242.38","currency":"TRY","date":"2026-12-04"}]}`
+	first := fixture.must(OpRecordCharges, line)
+
+	reordered := `{"charges":[
+		{"date":"2026-12-04","currency":"TRY","amount":"242.38","source":"statement"}],"id":"{aws}"}`
+	fixture.check(fixture.must(OpRecordCharges, reordered),
+		map[string]any{"changed": false, "change_id": first["change_id"]})
+
+	// Something else that is there already isn't that change.
+	fixture.check(fixture.must(OpRecordCharges, `{"id":"{aws}","charges":[
+		{"amount":"4.10","currency":"USD","date":"2026-10-03"}]}`),
+		map[string]any{"changed": false, "change_id": nil})
+}
+
+func TestCorrectingOneOfAPair(t *testing.T) {
+	t.Parallel()
+
+	fixture := example(t)
+	line := fixture.must(OpRecordCharges, `{"id":"{aws}","charges":[
+		{"source":"statement","amount":"268","currency":"TRY","date":"2026-12-04"}]}`)
+	fixture.ids["waits"] = at(line, "now_waiting.0.receipt.id").(string)
+	fixture.ids["line"] = at(line, "results.0.charge_ids.0").(string)
+	fixture.must(OpDecideCharge, `{"charge_id":"{waits}","answer":"pair","other_id":"{line}"}`)
+
+	// Two receipts can't be one charge, so that answer goes.
+	fixture.must(OpUpdateCharge,
+		`{"charge_id":"{line}","source":"receipt","amount":"14","currency":"USD"}`)
+	aws := fixture.must("get_subscription", `{"id":"{aws}"}`)
+	fixture.check(aws, map[string]any{
+		"subscription.charges.0.amount.currency": "USD", "subscription.charges.0.statement": nil,
+		"subscription.charges.0.cost.text": "700,00 TRY", "subscription.charges.0.state": "waiting",
+	})
+}
+
+// lateRates never answers in time and looks at what is needed when it is woken.
+type lateRates struct {
+	needs func() rates.Needs
+	woken rates.Needs
+}
+
+func (source *lateRates) Missing(
+	needs rates.Needs, ranges map[string]store.RateRange,
+) rates.Needs {
+	return (&fakeRates{store: nil, known: nil, calls: 0}).Missing(needs, ranges)
+}
+
+func (source *lateRates) Update(
+	context.Context,
+	rates.Needs,
+) error {
+	return context.DeadlineExceeded
+}
+
+func (source *lateRates) Wake() { source.woken = source.needs() }
+
+func TestLateRatesAreAskedForAgain(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	source := &lateRates{
+		woken: nil,
+		needs: func() rates.Needs {
+			needs, err := fixture.Needs(t.Context())
+			if err != nil {
+				t.Error(err)
+			}
+
+			return needs
+		},
+	}
+	fixture.rates = source
+
+	fixture.add("app", `{"name":"App","amount":"10","currency":"EUR","interval_unit":"month",
+		"first_charge_on":"2026-12-05"}`)
+
+	if _, ok := source.woken["EUR"]; !ok {
+		t.Errorf("woken before the change was there to be seen: %v", source.woken)
+	}
+}

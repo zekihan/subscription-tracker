@@ -58,6 +58,11 @@ func operation[Input, Output any](
 			return nil, err
 		}
 
+		ctx, err = withInput(ctx, &input)
+		if err != nil {
+			return nil, err
+		}
+
 		return run(ctx, &input)
 	}
 }
