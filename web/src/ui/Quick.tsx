@@ -9,7 +9,7 @@ import type { Snapshot } from "../types.ts";
 export function Quick({ type, input, seen, basis, label, done, next, closes = false, className = "btn plain small" }: {
   type: string;
   input: object;
-  /** The revs that the button depends on. */
+  /** The subscription or payment methods that the change is about. */
   seen: string[];
   /** What the owner sees, in a sheet that shows what was there when it opened. */
   basis?: Snapshot;
@@ -24,7 +24,8 @@ export function Quick({ type, input, seen, basis, label, done, next, closes = fa
 
   async function run(): Promise<void> {
     if (closes) close();
-    const left = await send({ op: newOp(type, input, seenIn(basis ?? snapshot, seen)), done, next });
+    const revs = seenIn(basis ?? snapshot, seen);
+    const left = await send({ op: newOp(type, input, revs), done, seen: revs, next });
     if (left) open(<RetrySheet step={left} />);
   }
 

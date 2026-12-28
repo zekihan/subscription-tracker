@@ -146,3 +146,28 @@ test("goes on with the second step of an answer that was lost", async ({ page, s
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(list).toHaveCount(0);
 });
+
+test("no bill stays out when the bill came before the lost answer was asked for again", async ({ page, signIn }) => {
+  await signIn();
+  const id = (await change(page, "add_subscription", {
+    name: "Water", kind: "variable", currency: "TRY", interval_unit: "month", first_charge_on: "2026-11-20",
+  })).subscription!.id;
+  await page.reload();
+  const list = page.getByTestId("to-check");
+  await list.getByRole("button", { name: "No bill" }).click();
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  await expect(list).toBeVisible();
+  // The answer says that the 0 was removed before. It is lost, and then the bill arrives.
+  await page.route("**/api/ops", async route => {
+    await route.fetch();
+    await route.abort("connectionreset");
+  }, { times: 1 });
+  await list.getByRole("button", { name: "No bill" }).click();
+  const retry = page.getByRole("dialog").getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await change(page, "record_charges", { id, charges: [{ date: "2026-11-20", amount: "70", currency: "TRY" }] });
+  await retry.click();
+  await expect(page.getByText("This was changed elsewhere meanwhile, so nothing was saved. Look at it again.")).toBeVisible();
+  const water = (await snapshot(page)).subscriptions.find(sub => sub.id === id)!;
+  expect(water.charges.map(({ amount }) => amount.minor)).toEqual([7000]);
+});

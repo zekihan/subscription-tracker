@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type React from "react";
 import { allMembers, allTags } from "../data/costs.ts";
 import { longDate, nearDate } from "../data/dates.ts";
-import { edited, getStore, priceBefore, pricesOf, subIn } from "../data/index.ts";
+import { edited, getStore, priceBefore, subIn } from "../data/index.ts";
 import { formatMoney } from "../data/amounts.ts";
 import { BillingDayField, billingDayOf, IntervalField, KindField, PriceAmount, readNewPrice, readPrice, useAmountReader, useNewPrice } from "./fields.tsx";
 import type { PriceDraft } from "./fields.tsx";
@@ -181,7 +181,7 @@ export function EditSheet({ sub: given }: { sub: Subscription }): React.JSX.Elem
     name: sub.name, tags: sub.tags.join(", "), members: sub.members.join(", "), seats: String(sub.seats ?? ""), paidWith: sub.paid_with?.id ?? "",
     account: sub.account, notice: String(sub.notice_days ?? ""), statementNames: sub.statement_names.join("\n"), notes: sub.notes,
   };
-  const [details, patch] = useDraft(stored);
+  const { draft: details, patch } = useDraft(stored);
   const { name } = details;
 
   function submit(): void {
@@ -209,11 +209,11 @@ export function EndSheet({ sub: given }: { sub: Subscription }): React.JSX.Eleme
   const done = useDone();
   const sub = subIn(form.basis, given);
   const stored = sub.status === "ending" || sub.status === "ended" ? sub.ends_on ?? "" : "";
-  const [{ on }, patch] = useDraft({ on: stored });
+  const { draft: { on }, patch } = useDraft({ on: stored });
   const correcting = sub.ends_on !== null;
 
   function submit(): void {
-    void form.save("end_subscription", { id: sub.id, ...(on && on !== stored ? { ends_on: on } : {}) }, [sub.id, pricesOf(sub.id)], result => {
+    void form.save("end_subscription", { id: sub.id, ...(on && on !== stored ? { ends_on: on } : {}) }, [sub.id], result => {
       const still = result.still_charged ?? [];
       const dates = joined(still.map(line => `${line.cost ? formatMoney(line.cost) : "a charge"} on ${nearDate(line.date, snapshot.today)}`));
       const verb = (result.ends_on ?? "") > snapshot.today ? "ends" : "ended";
@@ -242,14 +242,14 @@ export function ResumeSheet({ sub: given }: { sub: Subscription }): React.JSX.El
   const { snapshot } = useApp();
   const form = useSave();
   const sub = subIn(form.basis, given);
-  const seen = [sub.id, pricesOf(sub.id)];
+  const seen = [sub.id];
   const done = useDone();
   const read = useAmountReader();
   // A paused plan has no end date ahead, only the one that began the pause.
   const ended = sub.ends_on ?? sub.end_dates.filter(end => end <= snapshot.today).at(-1) ?? snapshot.today;
   const ahead = ended >= snapshot.today;
   const [never, setNever] = useState(false);
-  const { draft, base, patch, touched } = useNewPrice(form.basis, snapshot.today, day => priceBefore(sub, day));
+  const { draft, base, patch, touched, again } = useNewPrice(form.basis, snapshot.today, day => priceBefore(sub, day));
   const simple = ahead || never;
 
   function submit(): void {
@@ -269,7 +269,7 @@ export function ResumeSheet({ sub: given }: { sub: Subscription }): React.JSX.El
 
   return (
     <Sheet title={`Resume ${sub.name}`}>
-      <SaveForm form={form} submit={submit} label="Resume">
+      <SaveForm form={form} submit={submit} label="Resume" again={simple ? "" : again}>
         {ahead ? (
           <p>It goes on as if it had not been cancelled.</p>
         ) : (

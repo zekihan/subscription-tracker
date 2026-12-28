@@ -429,18 +429,38 @@ test("a form that is out of date shows what is there now and keeps what was type
   await dialog.getByRole("button", { name: "Correct" }).click();
   await expect(alert).toHaveText(OUTDATED);
   await expect(dialog.getByRole("button", { name: "Yearly" })).toHaveAttribute("aria-pressed", "true");
-  await expect(dialog.getByLabel("Amount")).toHaveValue("119,90");
+  await expect(alert).toContainText("The price is now ₺99,90 yearly, so enter the amount again.");
+  await expect(dialog.getByLabel("Amount")).toHaveValue("");
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(alert).toHaveText("The price is now ₺99,90 yearly, so enter the amount again.");
   expect((await spotify()).price).toMatchObject({ amount: { minor: 9990 }, interval_unit: "year" });
+  await dialog.getByLabel("Amount").fill("119,90");
   await dialog.getByRole("button", { name: "Correct" }).click();
   await expect(dialog).toHaveCount(0);
   expect((await spotify()).price).toMatchObject({ amount: { minor: 11990 }, interval_unit: "year" });
   await change(page, "update_price", { price_id: (await spotify()).price.id, interval_unit: "month" });
+
+  // The amount was typed in another currency.
+  await page.reload();
+  await page.getByRole("button", { name: /^Since 5 June/ }).click();
+  await dialog.getByLabel("Amount").fill("99,90");
+  await change(page, "update_price", { price_id: (await spotify()).price.id, amount: "9.99", currency: "USD" });
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(alert).toContainText("The price is now $9,99 monthly, so enter the amount again.");
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog.getByLabel("Amount")).toHaveValue("");
+  await expect(dialog.getByLabel("Currency")).toHaveValue("USD");
+  expect((await spotify()).price.amount).toMatchObject({ minor: 999, currency: "USD" });
+  await change(page, "update_price", { price_id: (await spotify()).price.id, amount: "119.90", currency: "TRY" });
   await page.reload();
 
-  // A new charge doesn't disturb it.
+  // A new charge changes nothing that the form shows.
   await page.getByRole("button", { name: /^Since 5 June/ }).click();
   await change(page, "record_charges", { id: ids.Spotify, charges: [{ kind: "refund", date: "2026-12-20", amount: "5", currency: "TRY" }] });
   await dialog.getByLabel("Amount").fill("99,90");
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(alert).toHaveText(OUTDATED);
+  await expect(dialog.getByLabel("Amount")).toHaveValue("99,90");
   await dialog.getByRole("button", { name: "Correct" }).click();
   await expect(dialog).toHaveCount(0);
 
@@ -453,6 +473,8 @@ test("a form that is out of date shows what is there now and keeps what was type
   await expect(alert).toHaveText(OUTDATED);
   await expect(dialog.getByRole("button", { name: "Yearly" })).toHaveAttribute("aria-pressed", "true");
   await expect(dialog.getByRole("textbox", { name: "From" })).toHaveValue("2027-02-05");
+  await expect(alert).toContainText("The price is now ₺99,90 yearly, so enter the amount again.");
+  await dialog.getByLabel("Amount").fill("129,90");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
   expect((await spotify()).prices[0]).toMatchObject({ amount: { minor: 12990 }, interval_unit: "year" });
@@ -508,6 +530,44 @@ test("a plan that ends can be resumed, also with a new price before the end", as
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mark as cancelled" })).toBeVisible();
   expect((await snapshot(page)).subscriptions.find(sub => sub.id === ids.Spotify)).toMatchObject({ status: "active", ends_on: null });
+});
+
+test("dismissing doesn't remove what has become a pair meanwhile", async ({ page, signIn }) => {
+  await signIn();
+  const id = (await change(page, "add_subscription", {
+    name: "Plan", amount: "100", currency: "TRY", interval_unit: "week", first_charge_on: "2026-11-02",
+  })).subscription!.id;
+  await change(page, "record_charges", { id, charges: [
+    { source: "statement", amount: "60", currency: "TRY", date: "2026-12-08" },
+    { source: "statement", amount: "100", currency: "TRY", date: "2026-12-05" },
+    { amount: "60", currency: "TRY", date: "2026-12-02" },
+  ] });
+  await page.reload();
+  const waiting = page.getByTestId("waiting");
+  await expect(waiting).toHaveCount(2);
+  const plan = async () => (await snapshot(page)).subscriptions.find(sub => sub.id === id)!;
+  await change(page, "update_price", { price_id: (await plan()).price.id, interval_unit: "month" });
+  await waiting.first().getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByText("This was changed elsewhere meanwhile, so nothing was saved. Look at it again.")).toBeVisible();
+  await expect(waiting).toHaveCount(1);
+  expect((await plan()).removed).toEqual([]);
+});
+
+test("a charge form asks again for an amount in another currency", async ({ page, signIn }) => {
+  await signIn();
+  const ids = await addExample(page);
+  const dialog = page.getByRole("dialog");
+  const aws = async () => (await snapshot(page)).subscriptions.find(sub => sub.id === ids.AWS)!;
+  await page.goto(`/subscriptions/${ids.AWS}`);
+  await page.getByTestId("charges").getByRole("button", { name: /^3 December/ }).click();
+  await dialog.getByRole("button", { name: /^3 December/ }).click();
+  await dialog.getByLabel("Amount").fill("5");
+  await change(page, "update_charge", { charge_id: (await aws()).charges[0].receipt!.id, amount: "240", currency: "TRY" });
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("The charge is now ₺240,00, so enter the amount again.");
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog.getByLabel("Amount")).toHaveValue("");
+  expect((await aws()).charges[0].amount).toMatchObject({ minor: 24000, currency: "TRY" });
 });
 
 test("a trial with a paid month before its end can be resumed", async ({ page, signIn }) => {

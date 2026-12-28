@@ -71,6 +71,11 @@ func (current *state) commitUndo(
 		return current.unchanged(ctx, caller, op)
 	}
 
+	err = current.covered(caller, op, edits)
+	if err != nil {
+		return Changed{}, err
+	}
+
 	body, err := json.Marshal(edits)
 	if err != nil {
 		return Changed{}, fmt.Errorf("encode history entry: %w", err)

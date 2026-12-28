@@ -169,7 +169,8 @@ func TestAPI(t *testing.T) {
 	fix.expect(fix.request(
 		http.MethodPost,
 		"/api/ops",
-		`{"op_id":"01ARZ3NDEKTSV4RRFFQ69G5FAX","type":"add_subscription","input":{},"seen":{"x":"y"}}`,
+		`{"op_id":"01ARZ3NDEKTSV4RRFFQ69G5FAX","type":"add_subscription","input":{},`+
+			`"seen":{"01ARZ3NDEKTSV4RRFFQ69G5FAX":"y"}}`,
 		signedIn(),
 	), http.StatusOK, `"ok":false`, `"code":"changed"`, `"revs":{"`)
 

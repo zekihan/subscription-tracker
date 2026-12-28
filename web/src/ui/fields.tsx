@@ -2,8 +2,10 @@ import { useState } from "react";
 import type React from "react";
 import { editable, parseAmount } from "../data/amounts.ts";
 import { isLastOfMonth } from "../data/dates.ts";
-import { differing, edited } from "../data/index.ts";
+import { edited, follow } from "../data/index.ts";
+import type { Meaning, Typed } from "../data/index.ts";
 import { Choice, Field, useApp } from "./shared.tsx";
+import { priceText } from "./text.ts";
 import type { IntervalUnit, Money, Price, PriceKind, Snapshot } from "../types.ts";
 
 export function CurrencySelect({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean } & React.AriaAttributes): React.JSX.Element {
@@ -168,27 +170,47 @@ export function useNewPrice(basis: Snapshot, first: string, on: (day: string) =>
   draft: PriceDraft;
   base: Price;
   touched: boolean;
+  again: string;
   patch: (change: Partial<PriceDraft>) => void;
 } {
-  const show = (day: string, typed: Partial<PriceDraft> = {}) => {
+  const show = (day: string) => {
     const price = draftOf(on(day));
-    const fits = amount?.currency === price.currency;
-    return { shown: fits ? { ...price, amount: editable(amount) } : price, touched: fits || Object.keys(typed).length > 0, typed };
+    return amount?.currency === price.currency ? { ...price, amount: editable(amount) } : price;
   };
-  const [state, setState] = useState(() => ({ basis, first: undefined as string | undefined, billingDay: "", ...show(first) }));
-  const now = state.basis === basis ? state
-    : { ...state, basis, ...show(state.first ?? first, differing(state.typed, state.shown)) };
-  const draft = { ...now.shown, ...now.typed, first: now.first ?? first, billingDay: now.billingDay };
+  const start = (day: string) => {
+    const stored = show(day);
+    return { stored, typed: {}, cleared: [], touched: stored.amount !== "" };
+  };
+  const refresh = (day: string) => {
+    const next = follow(state, show(day), PRICE_MEANING);
+    return { ...next, touched: next.stored.amount !== "" || Object.keys(next.typed).length > 0 };
+  };
+  const [state, setState] = useState<Typed<PriceDraft> & { basis: Snapshot; first?: string; billingDay: string; touched: boolean }>(
+    () => ({ basis, billingDay: "", ...start(first) }),
+  );
+  const now = state.basis === basis ? state : { ...state, basis, ...refresh(state.first ?? first) };
+  const draft = { ...now.stored, ...now.typed, first: now.first ?? first, billingDay: now.billingDay };
+  const base = on(draft.first);
   return {
     draft,
-    base: on(draft.first),
+    base,
     touched: now.touched,
+    again: now.cleared.length > 0 ? priceAgain(base) : "",
     patch: ({ first: day = draft.first, billingDay = draft.billingDay, ...change }) => {
-      const typed = { ...now.typed, ...change };
-      const touched = now.touched || Object.keys(change).length > 0;
-      setState({ ...now, ...(touched ? { typed, touched } : show(day)), first: day === first ? undefined : day, billingDay });
+      const price = now.touched || Object.keys(change).length > 0
+        ? { typed: { ...now.typed, ...change }, cleared: now.cleared.filter(field => !(field in change)), touched: true }
+        : start(day);
+      setState({ ...now, ...price, first: day === first ? undefined : day, billingDay });
     },
   };
+}
+
+/** What gives the amount of a price its meaning. */
+export const PRICE_MEANING: Meaning<PriceDraft> = { amount: ["kind", "currency", "unit", "count"] };
+
+/** Asks for an amount again that was typed for another currency, interval or kind. */
+export function priceAgain(price: Price): string {
+  return `The price is now ${priceText(price)}${price.every === "monthly" ? " monthly" : ""}, so enter the amount again.`;
 }
 
 /** The parts of a price that only make sense together. */

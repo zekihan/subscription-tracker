@@ -1,8 +1,8 @@
 import { cloneElement, createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import type React from "react";
 import type { ReactElement, ReactNode } from "react";
-import { differing, getStore, isGone, newOp, seenIn } from "../data/index.ts";
-import type { Op, StoreState } from "../data/index.ts";
+import { differing, follow, getStore, newOp, seenIn } from "../data/index.ts";
+import type { Meaning, Op, StoreState, Typed } from "../data/index.ts";
 import type { OpResponse, OpResult, Snapshot } from "../types.ts";
 
 /** What every screen shows and whether changes can be saved now. */
@@ -67,12 +67,13 @@ export type Saving = "idle" | "saving" | "unknown";
  * nothing is applied twice.
  *
  * `basis` is what the form is based on: everything as it was when the sheet
- * opened. `save` names the revs that the form depends on, first that of the
- * record it edits. When one of them has changed, nothing is saved, and `basis`
- * becomes what is there now. A form that takes everything but the owner's own
- * input from it needs nothing else.
+ * opened. `save` names the subscription or payment method that the change is
+ * about, first the one it edits. When one of them has changed, nothing is saved,
+ * and `basis` becomes what is there now. A form that takes everything but the
+ * owner's own input from it needs nothing else. `isThere` finds the price or
+ * charge that the form edits.
  */
-export function useSave(): {
+export function useSave(isThere: (snapshot: Snapshot) => boolean = () => true): {
   basis: Snapshot;
   saving: Saving;
   error: string;
@@ -100,7 +101,7 @@ export function useSave(): {
         done?.(response.result);
       } else if (response.error?.code !== "changed") {
         setError(sentence(response.error?.message ?? "It could not be saved"));
-      } else if (isGone(response.snapshot, seen[0])) {
+      } else if (!response.snapshot.revs[seen[0]] || !isThere(response.snapshot)) {
         setError("This was removed elsewhere meanwhile.");
       } else {
         setBasis(response.snapshot);
@@ -124,10 +125,25 @@ export function useSave(): {
   };
 }
 
-/** What a form shows: what is stored, except where the owner typed something else. */
-export function useDraft<T extends object>(stored: T): [draft: T, patch: (change: Partial<T>) => void] {
-  const [typed, setTyped] = useState<Partial<T>>({});
-  return [{ ...stored, ...typed }, change => setTyped(before => differing({ ...before, ...change }, stored))];
+/**
+ * What a form shows: what is stored, except where the owner typed something
+ * else. `cleared` has the amounts that lost their meaning, until they are typed
+ * again.
+ */
+export function useDraft<T extends object>(stored: T, meaning: Meaning<T> = {}): {
+  draft: T;
+  cleared: (keyof T)[];
+  patch: (change: Partial<T>) => void;
+} {
+  const [state, setState] = useState<Typed<T>>({ stored, typed: {}, cleared: [] });
+  const now = follow(state, stored, meaning);
+  return {
+    draft: { ...stored, ...now.typed },
+    cleared: now.cleared,
+    patch: change => setState({
+      stored, typed: differing({ ...now.typed, ...change }, stored), cleared: now.cleared.filter(field => !(field in change)),
+    }),
+  };
 }
 
 const FIELD_NAMES: Record<string, string> = {
@@ -148,10 +164,12 @@ function sentenceOf(message: string): string {
 }
 
 /** A form in a sheet, with its save button, errors and "Try again". */
-export function SaveForm({ form, submit, label = "Save", children, extra }: {
+export function SaveForm({ form, submit, label = "Save", again = "", children, extra }: {
   form: ReturnType<typeof useSave>;
   submit: () => void;
   label?: string;
+  /** Why an amount has to be typed again before this can be saved. */
+  again?: string;
   children: ReactNode;
   extra?: ReactNode;
 }): React.JSX.Element {
@@ -163,14 +181,16 @@ export function SaveForm({ form, submit, label = "Save", children, extra }: {
       onSubmit={event => {
         event.preventDefault();
         if (unknown) void form.retry();
-        else if (form.saving === "idle" && editable) submit();
+        else if (form.saving !== "idle" || !editable) return;
+        else if (again) form.setError("");
+        else submit();
       }}
     >
       <div className="sheet-body">
         <fieldset disabled={form.saving !== "idle"}>{children}</fieldset>
       </div>
       <div className="sheet-foot">
-        {form.error && <p className="error" role="alert">{form.error}</p>}
+        {(form.error || again) && <p className="error" role="alert">{[form.error, again].filter(Boolean).join(" ")}</p>}
         {unknown && (
           <p className="error" role="alert">
             The connection was lost, so it may or may not be saved. Try again: it is never saved twice.
@@ -201,6 +221,8 @@ export function report({ ok, result, error }: Pick<OpResponse, "ok" | "result" |
 export interface Step {
   op: Op;
   done: string;
+  /** What the change is based on, also the one that follows. */
+  seen?: Record<string, string>;
   next?: (result: OpResult) => { type: string; input: object } | undefined;
 }
 
@@ -218,7 +240,7 @@ export async function send(step: Step): Promise<Step | null> {
       report(response, step.done);
       return null;
     }
-    current = { op: newOp(more.type, more.input), done: step.done };
+    current = { op: newOp(more.type, more.input, step.seen), done: step.done, seen: step.seen };
   }
 }
 

@@ -3,7 +3,7 @@ import type React from "react";
 import { Field, SaveForm, Sheet, useApp, useDone, useDraft, useSave } from "./shared.tsx";
 import { Quick } from "./Quick.tsx";
 import { MONTHS } from "../data/dates.ts";
-import { edited } from "../data/index.ts";
+import { edited, paidWith } from "../data/index.ts";
 import { joined } from "./text.ts";
 import type { PaymentMethod, PaymentMethodUse, Snapshot } from "../types.ts";
 
@@ -20,7 +20,7 @@ export function MethodSheet({ method, onAdded }: { method?: PaymentMethod; onAdd
   const form = useSave();
   const done = useDone();
   const stored = method && methodIn(form.basis, method);
-  const [{ name, digits, month, year }, patch] = useDraft({
+  const { draft: { name, digits, month, year }, patch } = useDraft({
     name: stored?.name ?? "", digits: stored?.last_digits ?? "", month: stored?.expires?.slice(5) ?? "", year: stored?.expires?.slice(0, 4) ?? "",
   });
   const thisYear = Number(snapshot.today.slice(0, 4));
@@ -85,7 +85,7 @@ export function MoveSheet({ from: given, to }: { from: PaymentMethod; to?: strin
         form={form} label={others.length > 0 ? "Move" : "Add a new card"}
         submit={() => {
           if (!chosen) addNew();
-          else void form.save("move_subscriptions", { from: from.id, to: chosen.id }, [from.id, chosen.id], result => done(`Moved to ${chosen.label}`, result));
+          else void form.save("move_subscriptions", { from: from.id, to: chosen.id }, [from.id, chosen.id, ...paidWith(form.basis, from.id)], result => done(`Moved to ${chosen.label}`, result));
         }}
         extra={others.length > 0 && <button type="button" className="btn plain" onClick={addNew}>Add a new card</button>}
       >
@@ -125,7 +125,7 @@ export function PaymentMethods(): React.JSX.Element {
                 {method.subscriptions.length > 0 && (
                   <button type="button" className="btn plain small" disabled={!editable} onClick={() => open(<MoveSheet from={method} />)}>Move subscriptions</button>
                 )}
-                <Quick type="remove_payment_method" input={{ id: method.id }} seen={[method.id]} label="Remove" done={`${method.label} removed`} />
+                <Quick type="remove_payment_method" input={{ id: method.id }} seen={[method.id, ...paidWith(snapshot, method.id)]} label="Remove" done={`${method.label} removed`} />
               </span>
             </li>
           ))}

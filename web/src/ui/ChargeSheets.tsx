@@ -2,8 +2,9 @@ import { useState } from "react";
 import type React from "react";
 import { editable as editableAmount, formatMoney, HOME } from "../data/amounts.ts";
 import { longDate } from "../data/dates.ts";
-import { chargesOf, edited, pricesOf, recordIn, subIn } from "../data/index.ts";
-import { AmountField, useAmountReader } from "./fields.tsx";
+import { edited, recordIn, subIn } from "../data/index.ts";
+import type { Meaning } from "../data/index.ts";
+import { AmountField, priceAgain, useAmountReader } from "./fields.tsx";
 import { Choice, Field, SaveForm, Sheet, useApp, useDone, useDraft, useSave } from "./shared.tsx";
 import { Quick } from "./Quick.tsx";
 import type { Answer, Charge, ChargeKind, ChargeRecord, OpResult, Source, Subscription } from "../types.ts";
@@ -71,6 +72,9 @@ function ChargeFields({ draft, onChange, isNew }: { draft: Draft; onChange: (pat
   );
 }
 
+/** What gives an amount its meaning. */
+const CHARGE_MEANING: Meaning<Draft> = { amount: ["currency", "source", "kind"], originalAmount: ["originalCurrency"] };
+
 function useDraftReader(): (draft: Draft) => { fields: Record<string, unknown>; error: string } {
   const read = useAmountReader();
   return draft => {
@@ -106,11 +110,11 @@ export function ChargeRecordSheet({ sub: given, date, kind = "regular" }: { sub:
   const sub = subIn(form.basis, given);
   const latest = [...sub.missing.map(missing => missing.billing_date), ...sub.charges.flatMap(charge => charge.billing_date ?? [])]
     .filter(on => on <= snapshot.today).sort().at(-1);
-  const [draft, patch] = useDraft<Draft>({
+  const { draft, cleared, patch } = useDraft<Draft>({
     source: "receipt", kind, date: date ?? latest ?? snapshot.today, currency: sub.price.currency, originalAmount: "", billingDate: "", note: "",
     amount: sub.price.kind === "fixed" ? editableAmount(sub.price.amount) : "", copies: "1",
     originalCurrency: sub.price.currency === HOME ? "USD" : sub.price.currency,
-  });
+  }, CHARGE_MEANING);
 
   function submit(): void {
     const { fields, error } = read(draft);
@@ -120,7 +124,7 @@ export function ChargeRecordSheet({ sub: given, date, kind = "regular" }: { sub:
       return;
     }
     if (copies > 1) fields.copies = copies;
-    void form.save("record_charges", { id: sub.id, charges: [fields] }, [sub.id, pricesOf(sub.id), chargesOf(sub.id)], result => {
+    void form.save("record_charges", { id: sub.id, charges: [fields] }, [sub.id], result => {
       const [outcome] = result.results ?? [];
       if (outcome?.result === "removed before") {
         form.setError("This charge was removed before. Open the removed charges of the subscription to count it again.");
@@ -132,7 +136,7 @@ export function ChargeRecordSheet({ sub: given, date, kind = "regular" }: { sub:
 
   return (
     <Sheet title={`${sub.name}: record charge`}>
-      <SaveForm form={form} submit={submit} label="Record">
+      <SaveForm form={form} submit={submit} label="Record" again={cleared.length > 0 ? priceAgain(sub.price) : ""}>
         <ChargeFields draft={draft} onChange={patch} isNew />
         {sub.price.kind === "fixed" && <p className="hint">The fixed price counts by itself. Record a charge when it was different, or an extra or a refund.</p>}
       </SaveForm>
@@ -174,7 +178,7 @@ export function ChargeSheet({ sub, charge }: { sub: Subscription; charge: Charge
           {charge.repeats.map(record => (
             <li key={record.id} className="row">
               <span className="n">{longDate(record.date, snapshot.today)}<small>another mail about it</small></span>
-              <Quick type="decide_charge" input={{ charge_id: record.id, answer: "add" }} seen={[chargesOf(sub.id)]} basis={basis}
+              <Quick type="decide_charge" input={{ charge_id: record.id, answer: "add" }} seen={[sub.id]} basis={basis}
                 label="Another charge" done={`${sub.name}: counted`} closes />
             </li>
           ))}
@@ -185,7 +189,7 @@ export function ChargeSheet({ sub, charge }: { sub: Subscription; charge: Charge
         <div className="acts">
           <Quick
             className="btn danger" type="remove_charges" input={{ charge_ids: records.map(record => record.id) }} closes
-            seen={records.map(record => record.id)} basis={basis}
+            seen={[sub.id]} basis={basis}
             label={records.length > 1 ? "Remove both" : "Remove"} done={`${sub.name}: charge removed`}
           />
         </div>
@@ -199,8 +203,14 @@ const CHARGE_PARTS = {
   original_amount: ["original_currency"], original_currency: ["original_amount"],
 };
 
+function chargeAgain(record: ChargeRecord): string {
+  const kind = record.kind === "regular" ? "" : `${record.kind === "extra" ? "an extra" : "a refund"} of `;
+  const printed = record.original ? `, printed as ${formatMoney(record.original)}` : "";
+  return `The charge is now ${kind}${formatMoney(record.amount)}${printed}, so enter the amount again.`;
+}
+
 export function EditChargeSheet({ sub: given, record: opened }: { sub: Subscription; record: ChargeRecord }): React.JSX.Element {
-  const form = useSave();
+  const form = useSave(now => recordIn(subIn(now, given), opened).removed_at === null);
   const done = useDone();
   const read = useDraftReader();
   const { editable } = useApp();
@@ -212,7 +222,7 @@ export function EditChargeSheet({ sub: given, record: opened }: { sub: Subscript
     billingDate: record.billing_date ?? "", note: record.note, copies: "1",
     keepPrice: record.keep_price,
   };
-  const [draft, patch] = useDraft(stored);
+  const { draft, cleared, patch } = useDraft(stored, CHARGE_MEANING);
 
   function submit(): void {
     const { fields, error } = read(draft);
@@ -222,15 +232,15 @@ export function EditChargeSheet({ sub: given, record: opened }: { sub: Subscript
     }
     const none = { original_amount: null, original_currency: null, billing_date: null };
     const before = { ...none, keep_price: record.keep_price, ...read(stored).fields };
-    void form.save("update_charge", { charge_id: record.id, ...edited({ ...none, keep_price: draft.keepPrice, ...fields }, before, CHARGE_PARTS) }, [record.id],
+    void form.save("update_charge", { charge_id: record.id, ...edited({ ...none, keep_price: draft.keepPrice, ...fields }, before, CHARGE_PARTS) }, [sub.id],
       result => done(`${sub.name}: charge corrected`, result));
   }
 
   return (
     <Sheet title={`${sub.name}: correct charge`}>
-      <SaveForm form={form} submit={submit} label="Correct" extra={(
+      <SaveForm form={form} submit={submit} label="Correct" again={cleared.length > 0 ? chargeAgain(record) : ""} extra={(
         <button type="button" className="btn danger" disabled={!editable || form.saving !== "idle"}
-          onClick={() => void form.save("remove_charges", { charge_ids: [record.id] }, [record.id], result => done(`${sub.name}: charge removed`, result))}>
+          onClick={() => void form.save("remove_charges", { charge_ids: [record.id] }, [sub.id], result => done(`${sub.name}: charge removed`, result))}>
           Remove
         </button>
       )}>
@@ -264,7 +274,7 @@ export function OtherSheet({ sub, chargeId, answer, title, others }: {
           {others.map(other => (
             <li key={other.id} className="row">
               <span className="n">{other.text}</span>
-              <Quick type="decide_charge" input={{ charge_id: chargeId, answer, other_id: other.id }} seen={[chargesOf(sub.id)]} basis={basis}
+              <Quick type="decide_charge" input={{ charge_id: chargeId, answer, other_id: other.id }} seen={[sub.id]} basis={basis}
                 label="This one" done="Answered" closes />
             </li>
           ))}

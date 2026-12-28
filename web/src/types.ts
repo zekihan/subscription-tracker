@@ -171,7 +171,7 @@ export interface Snapshot {
   to_check: ToCheck[];
   upcoming: Upcoming[];
   history: HistoryPage;
-  /** A short hash of every stored record by its ID, and of the prices and charges of each subscription together. */
+  /** A short hash of every subscription, with everything about it, and of every payment method, by ID. */
   revs: Record<string, string>;
 }
 

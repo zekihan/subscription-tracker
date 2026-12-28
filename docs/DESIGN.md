@@ -619,13 +619,19 @@ rules run only on the server. The exact shapes of `/api` and the tools go into
 - **Saving from the PWA.** Each change is one request with an `op_id`. If the connection
   drops, the form stays open and trying again sends the same ID, so nothing is applied
   twice.
-- **Forms that are out of date.** With each change the PWA names the records that the form
-  or button was based on, and what they were like. If one was changed elsewhere meanwhile,
-  the server saves nothing. The form says so, shows the current values where the owner
-  typed nothing, keeps the rest, and can be saved again. A button says so and changes
-  nothing. A price form depends on the price, or all prices for a new one, so a new charge
-  doesn't disturb it. *No bill*, recording a charge and the answers about a waiting one
-  depend on the charges.
+- **Forms that are out of date.** Each subscription has one mark for everything about it:
+  its details, prices and charge records, which of them form a charge, and what waits and
+  why. A payment method has its own. Every form and button sends the marks of what it
+  changes, also with the second step of an action that needs one. If one was changed
+  elsewhere meanwhile, the server saves nothing. A button says so. A form says so too,
+  shows the current values where the owner typed nothing, keeps the rest, and can be saved
+  again. A new charge counts as a change as well, so then the owner saves twice. A new
+  exchange rate only counts when it changes what forms a charge or waits.
+  - A typed amount is cleared when its currency, interval or kind was changed, and the
+    form says what the price or charge is now.
+  - A change that doesn't say what it is based on is refused with the advice to reload the
+    app. That is a page from before an update. New subscriptions and payment methods, and
+    undoing, need no mark.
 - **Who made a change.** `go-commons` checks which connector a token belongs to but
   doesn't pass it on. Its identity gets a field for it.
 - **Logs** contain IDs and counts, never names, amounts or accounts.

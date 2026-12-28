@@ -608,8 +608,7 @@ type Snapshot struct {
 	ToCheck        []ToCheck              `json:"to_check"`
 	Upcoming       []Upcoming             `json:"upcoming"`
 	History        HistoryOutput          `json:"history"`
-	// Revs has a short hash of every stored record by its ID, and of the
-	// prices of each subscription together.
+	// Revs has a short hash of every subscription and payment method by its ID.
 	Revs map[string]string `json:"revs"`
 }
 

@@ -5,7 +5,7 @@ import { axisTicks, estimate, firstMonth, isDue, matching, monthTotals } from ".
 import { addMonths, dayNumber, distance, isLastOfMonth, longDate, nearDate, shortDate, timeText } from "../src/data/dates.ts";
 import { edited } from "../src/data/edited.ts";
 import { priceBefore, priceOn } from "../src/data/prices.ts";
-import { differing, isGone, seenIn, subIn } from "../src/data/seen.ts";
+import { differing, follow, paidWith, seenIn, subIn } from "../src/data/seen.ts";
 import { charge, coming, emptySnapshot, lira, subscription } from "./fixtures.ts";
 
 test("amounts are written as in Turkey", () => {
@@ -131,15 +131,25 @@ test("a price form starts from the price in effect on the chosen day", () => {
 });
 
 test("a change names what it is based on", () => {
-  const sub = subscription("App", { removed: [{
-    id: "old", source: "receipt", kind: "regular", date: "2026-12-05", amount: lira(100), original: null, billing_date: null,
-    decision: null, keep_price: false, recorded_at: "", removed_at: "", note: "",
-  }] });
-  const snapshot = { ...emptySnapshot(), subscriptions: [sub], revs: { App: "a1", old: "b2" } };
+  const card = { id: "card", name: "Card", last_digits: null, expires: null, label: "Card" };
+  const sub = subscription("App", { paid_with: card });
+  const snapshot = { ...emptySnapshot(), subscriptions: [sub, subscription("Other")], revs: { App: "a1" } };
   assert.deepEqual(seenIn(snapshot, ["App", "gone"]), { App: "a1", gone: "" });
   // A copy that an older version of the app stored has none.
   assert.deepEqual(seenIn({ ...snapshot, revs: undefined } as never, ["App"]), { App: "" });
-  assert.deepEqual(["App", "old", "gone"].map(id => isGone(snapshot, id)), [false, true, true]);
+  assert.deepEqual(paidWith(snapshot, "card"), ["App"]);
   assert.equal(subIn(snapshot, subscription("App")), sub);
   assert.deepEqual(differing({ name: "new", notes: "same" }, { name: "old", notes: "same", tags: "" }), { name: "new" });
+});
+
+test("a typed amount is cleared when it would mean something else", () => {
+  const meaning = { amount: ["currency"] } as const;
+  const before = { amount: "99,90", currency: "TRY", notes: "" };
+  const typed = { stored: before, typed: { amount: "119,90", notes: "typed" }, cleared: [] };
+  const other = (stored: typeof before) => follow(typed, stored, { amount: [...meaning.amount] });
+  assert.deepEqual(other({ ...before, amount: "89,90" }).typed, typed.typed);
+  const dollars = other({ ...before, currency: "USD" });
+  assert.deepEqual([dollars.typed, dollars.cleared], [{ amount: "", notes: "typed" }, ["amount"]]);
+  // It stays so until the amount is typed again.
+  assert.deepEqual(follow(dollars, { ...dollars.stored, notes: "x" }, { amount: ["currency"] }).cleared, ["amount"]);
 });

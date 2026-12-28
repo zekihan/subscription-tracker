@@ -154,9 +154,10 @@ let ops = 0;
 /** Makes a change as another tab would. */
 export async function change(page: Page, type: string, input: object): Promise<OpResult> {
   ops += 1;
+  const { revs: seen } = await snapshot(page);
   const response = await page.request.post("/api/ops", {
     headers: { "X-Subscription-Tracker-Request": "1" },
-    data: { op_id: `01ARZ3NDEKTSV4RRFFQ6${String(ops).padStart(6, "0")}`, type, input },
+    data: { op_id: `01ARZ3NDEKTSV4RRFFQ6${String(ops).padStart(6, "0")}`, type, input, seen },
   });
   const body = await response.json() as OpResponse;
   expect(body.error).toBeNull();

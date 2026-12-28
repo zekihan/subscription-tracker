@@ -1,17 +1,11 @@
 import type { ChargeRecord, Snapshot, Subscription } from "../types.ts";
 
-/** The names of the revs that the prices and the charges of a subscription have together. */
-export const pricesOf = (id: string): string => `${id}/prices`;
-export const chargesOf = (id: string): string => `${id}/charges`;
-
-/** The revs that a change is based on. One that isn't known fits nothing, so that the change is refused. */
-export function seenIn(snapshot: Snapshot, names: string[]): Record<string, string> {
-  return Object.fromEntries(names.map(name => [name, snapshot.revs?.[name] ?? ""]));
-}
-
-/** Whether a record was removed. A removed charge is kept, so it still has a rev. */
-export function isGone(snapshot: Snapshot, name: string): boolean {
-  return !snapshot.revs[name] || snapshot.subscriptions.some(sub => sub.removed.some(({ id }) => id === name));
+/**
+ * The revs of the subscriptions and payment methods that a change is based on.
+ * One that isn't known fits nothing, so that the change is refused.
+ */
+export function seenIn(snapshot: Snapshot, ids: string[]): Record<string, string> {
+  return Object.fromEntries(ids.map(id => [id, snapshot.revs?.[id] ?? ""]));
 }
 
 /** The subscription as a snapshot has it. */
@@ -24,7 +18,37 @@ export function recordIn(sub: Subscription, record: ChargeRecord): ChargeRecord 
     ?? sub.removed.find(({ id }) => id === record.id) ?? record;
 }
 
+/** The subscriptions that a payment method pays for, also ended ones. */
+export function paidWith(snapshot: Snapshot, methodId: string): string[] {
+  return snapshot.subscriptions.filter(sub => sub.paid_with?.id === methodId).map(({ id }) => id);
+}
+
 /** The fields that differ from what was there. */
 export function differing<T extends object>(typed: Partial<T>, stored: T): Partial<T> {
   return Object.fromEntries(Object.entries(typed).filter(([key, value]) => value !== stored[key as keyof T])) as Partial<T>;
+}
+
+/** The fields that give an amount its meaning. */
+export type Meaning<T> = Partial<Record<keyof T, (keyof T)[]>>;
+
+/** What the owner typed over what is stored, and which amounts have to be typed again. */
+export interface Typed<T> {
+  stored: T;
+  typed: Partial<T>;
+  cleared: (keyof T)[];
+}
+
+/**
+ * Goes on with what is stored now. An amount is cleared when its currency, or
+ * anything else that gives it its meaning, was changed.
+ */
+export function follow<T extends object>(state: Typed<T>, stored: T, meaning: Meaning<T>): Typed<T> {
+  const typed = differing(state.typed, state.stored);
+  const cleared = (Object.keys(meaning) as (keyof T)[])
+    .filter(field => typed[field] && meaning[field]?.some(part => state.stored[part] !== stored[part]));
+  return {
+    stored,
+    typed: { ...typed, ...Object.fromEntries(cleared.map(field => [field, ""])) },
+    cleared: [...new Set([...state.cleared, ...cleared])],
+  };
 }

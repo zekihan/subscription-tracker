@@ -169,14 +169,13 @@ interface Snapshot {
   to_check: ToCheck[];
   upcoming: Upcoming[];
   history: { changes: HistoryEntry[]; next_cursor: string | null };  // the newest page
-  revs: { [name: string]: string }; // what each record is like, below
+  revs: { [id: string]: string };   // of each subscription and payment method, below
 }
 ```
 
-`revs` has a short hash of every stored subscription, price, charge record and payment
-method by its ID, also of removed charges. It changes when the record does. That of a
-subscription covers its own fields and end dates only. Its prices have one together under
-`<id>/prices`, and its charges under `<id>/charges`, which also change when one is added.
+`revs` has a short hash of every subscription and payment method by its ID. That of a
+subscription covers its fields, prices and charge records, removed ones included, which
+records form a charge, and what waits and why. It doesn't cover amounts in TRY.
 
 `Agent` is a client whose ID ends in neither `-mcp` (Claude) nor `-chatgpt` (ChatGPT).
 
@@ -199,7 +198,7 @@ subscription covers its own fields and end dates only. Its prices have one toget
 Needs `Content-Type: application/json` and `X-Subscription-Tracker-Request: 1`.
 
 ```ts
-interface Op { op_id: string; type: string; input: object; seen?: { [name: string]: string } }
+interface Op { op_id: string; type: string; input: object; seen?: { [id: string]: string } }
 interface OpResponse {
   ok: boolean;
   result: object | null;
@@ -212,10 +211,12 @@ interface OpResponse {
   of the tool.
 - `op_id` is a ULID. A repeated one with the same content gets the first result again and
   changes nothing. With other content it is a `conflict`.
-- `seen` has the `revs` that the change is based on, as the PWA saw them. If one differs
-  or its record is gone, nothing is saved and the error is `changed`. This is decided in
-  the transaction of the change. Without `seen` nothing is compared. The tools have no such
-  parameter.
+- `seen` has the `revs` of every existing subscription and payment method that the change
+  touches, as the PWA saw them. If one differs, is gone or is left out, nothing is saved and
+  the error is `changed`. Without `seen`, or with another ID in it, a change to an existing
+  record is a `conflict` that says to reload the app. Only `undo` needs none. This is
+  decided in the transaction of the change, after looking up `op_id`. The tools have no
+  such parameter.
 - A change that is refused answers 200 with `ok: false`, and the new snapshot. It isn't
   remembered, so the same `op_id` can be tried again.
 
