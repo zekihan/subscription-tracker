@@ -43,7 +43,7 @@ export function Detail({ sub }: { sub: Subscription }): React.JSX.Element {
         {(running || sub.status === "paused") && (
           <button type="button" className="btn plain" disabled={!editable} onClick={() => open(<EndSheet sub={sub} />)}>Mark as cancelled</button>
         )}
-        {!running && (
+        {(!running || sub.ends_on) && (
           <button type="button" className="btn plain" disabled={!editable} onClick={() => open(<ResumeSheet sub={sub} />)}>Resume</button>
         )}
         {(sub.status === "ending" || sub.status === "ended") && (

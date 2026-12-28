@@ -378,7 +378,8 @@ an earlier date appears. A stored rate never changes.
   period with a price of its own, so the pause has no charges. An increase or anything
   else that had been planned for after that day is removed. Resuming a running plan that
   has no end date changes nothing, and neither does naming a day on which it already
-  started again, also when it has ended once more since.
+  started again, also when it has ended once more since. The PWA offers it whenever an end
+  date lies ahead, whatever the status, and when the plan is paused or has ended.
 - The status is worked out from the dates: trial, active, ending, paused (between an end
   date and a planned resumption) or ended. *Current* means any but ended. A plan with an
   end date ahead is ending, also when another price starts before that. With a planned

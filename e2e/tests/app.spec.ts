@@ -509,3 +509,18 @@ test("a plan that ends can be resumed, also with a new price before the end", as
   await expect(page.getByRole("button", { name: "Mark as cancelled" })).toBeVisible();
   expect((await snapshot(page)).subscriptions.find(sub => sub.id === ids.Spotify)).toMatchObject({ status: "active", ends_on: null });
 });
+
+test("a trial with a paid month before its end can be resumed", async ({ page, signIn }) => {
+  await signIn();
+  const id = (await change(page, "add_subscription", {
+    name: "Editor", amount: "20", currency: "USD", interval_unit: "month",
+    trial_started_on: "2026-12-20", first_charge_on: "2027-01-10", ends_on: "2027-02-10",
+  })).subscription!.id;
+  await page.goto(`/subscriptions/${id}`);
+  await expect(page.getByTestId("lead")).toContainText("after the free trial");
+  await page.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
+  expect((await snapshot(page)).subscriptions.find(sub => sub.id === id)).toMatchObject({ status: "trial", ends_on: null });
+});
