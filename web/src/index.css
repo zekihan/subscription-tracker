@@ -616,6 +616,11 @@ svg.plot text {
 svg.plot .lab {
   fill: var(--ink);
   font-weight: 640;
+  /* Keeps the lines behind it out of the words. */
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 6px;
+  stroke-linejoin: round;
 }
 
 .hit {

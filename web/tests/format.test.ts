@@ -4,8 +4,9 @@ import { editable, formatMinor, formatMoney, parseAmount, wholeLira } from "../s
 import { axisTicks, estimate, firstMonth, isDue, matching, monthTotals } from "../src/data/costs.ts";
 import { addMonths, dayNumber, distance, isLastOfMonth, longDate, nearDate, shortDate, timeText } from "../src/data/dates.ts";
 import { edited } from "../src/data/edited.ts";
-import { priceBefore, priceOn } from "../src/data/prices.ts";
-import { differing, follow, paidWith, seenIn, subIn } from "../src/data/seen.ts";
+import { billNear, priceBefore, priceOn } from "../src/data/prices.ts";
+import { follow, paidWith, seenIn, subIn } from "../src/data/seen.ts";
+import type { Meaning } from "../src/data/seen.ts";
 import { charge, coming, emptySnapshot, lira, subscription } from "./fixtures.ts";
 
 test("amounts are written as in Turkey", () => {
@@ -150,17 +151,43 @@ test("a change names what it is based on", () => {
   assert.deepEqual(seenIn({ ...snapshot, revs: undefined } as never, ["App"]), { App: "" });
   assert.deepEqual(paidWith(snapshot, "card"), ["App"]);
   assert.equal(subIn(snapshot, subscription("App")), sub);
-  assert.deepEqual(differing({ name: "new", notes: "same" }, { name: "old", notes: "same", tags: "" }), { name: "new" });
 });
 
 test("a typed amount is cleared when it would mean something else", () => {
-  const meaning = { amount: ["currency"] } as const;
-  const before = { amount: "99,90", currency: "TRY", notes: "" };
-  const typed = { stored: before, typed: { amount: "119,90", notes: "typed" }, cleared: [] };
-  const other = (stored: typeof before) => follow(typed, stored, { amount: [...meaning.amount] });
-  assert.deepEqual(other({ ...before, amount: "89,90" }).typed, typed.typed);
-  const dollars = other({ ...before, currency: "USD" });
-  assert.deepEqual([dollars.typed, dollars.cleared], [{ amount: "", notes: "typed" }, ["amount"]]);
+  const meaning = { amount: { unit: "currency", parts: ["every"] } } satisfies Meaning<Record<"amount" | "currency" | "every" | "notes", string>>;
+  const before = { amount: "10", currency: "USD", every: "month", notes: "" };
+  const go = (typed: Partial<typeof before>, stored: Partial<typeof before>) => {
+    const next = follow({ stored: before, typed, cleared: [] }, { ...before, ...stored }, meaning);
+    return [next.typed, next.cleared];
+  };
+  assert.deepEqual(go({ amount: "12", notes: "x" }, { amount: "11" }), [{ amount: "12", notes: "x" }, []]);
+  assert.deepEqual(go({ amount: "12", notes: "x" }, { currency: "TRY" }), [{ amount: "", notes: "x" }, ["amount"]]);
+  assert.deepEqual(go({ amount: "12" }, { every: "year" }), [{ amount: "" }, ["amount"]]);
+  // What was typed counts, also when it is what was there.
+  assert.deepEqual(go({ amount: "10" }, { amount: "20" }), [{ amount: "10" }, []]);
+  // Another currency was chosen for 10, not for 20.
+  assert.deepEqual(go({ currency: "EUR" }, { amount: "20" }), [{ currency: "EUR", amount: "" }, ["amount"]]);
+  assert.deepEqual(go({ currency: "EUR" }, { notes: "x" }), [{ currency: "EUR" }, []]);
   // It stays so until the amount is typed again.
-  assert.deepEqual(follow(dollars, { ...dollars.stored, notes: "x" }, { amount: ["currency"] }).cleared, ["amount"]);
+  const cleared = follow({ stored: before, typed: { amount: "12" }, cleared: [] }, { ...before, currency: "TRY" }, meaning);
+  assert.deepEqual(follow(cleared, { ...cleared.stored, notes: "x" }, meaning).cleared, ["amount"]);
+});
+
+test("a payment is for the nearest billing date", () => {
+  const sub = subscription("Editor", {
+    charges: [charge("2026-11-05", 5000)], scheduled: [coming("2027-01-05", 5000)],
+    missing: [{ subscription_id: "Editor", name: "Editor", billing_date: "2026-12-05", about: null }],
+  });
+  assert.deepEqual(["2026-11-19", "2026-11-28", "2026-12-28", ""].map(day => billNear(sub, day)), ["2026-11-05", "2026-12-05", "2027-01-05", ""]);
+  assert.equal(billNear(subscription("New"), "2026-12-01"), "2026-12-01");
+});
+
+test("two intervals in one month are named by neither", () => {
+  const { price } = subscription("Editor");
+  const sub = subscription("Editor", {
+    prices: [{ ...price, id: "new", first_charge_on: "2026-12-20", interval_unit: "year", every: "yearly" }, price],
+    charges: [charge("2026-12-20", 40000), charge("2026-12-05", 5000)],
+  });
+  const [line] = monthTotals([sub], "2026-12", 1)[0].actualLines;
+  assert.deepEqual([line.every, line.count], ["", 2]);
 });

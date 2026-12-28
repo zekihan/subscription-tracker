@@ -640,7 +640,8 @@ rules run only on the server. The exact shapes of `/api` and the tools go into
   again. A new charge counts as a change as well, so then the owner saves twice. A new
   exchange rate only counts when it changes what forms a charge or waits.
   - A typed amount is cleared when its currency, interval or kind was changed, and the
-    form says what the price or charge is now.
+    form says what the price or charge is now. So is a suggested one for which only
+    another currency was chosen.
   - What the form shows then is something that could have been filled in. A statement line
     is in TRY, nothing hidden is required, and a choice that was removed, such as a card,
     has to be made again.
@@ -649,6 +650,8 @@ rules run only on the server. The exact shapes of `/api` and the tools go into
     undoing, need no mark.
 - **Who made a change.** `go-commons` checks which connector a token belongs to but
   doesn't pass it on. Its identity gets a field for it.
+- **Mistakes in the program.** A panic in a request or a tool is answered as an internal
+  error and logged, its transaction is rolled back, and the process goes on.
 - **Logs** contain IDs and counts, never names, amounts or accounts.
 - **Exchange rates.** A metric gives the age of the newest rate, and an alert fires after
   3 days.
@@ -656,8 +659,6 @@ rules run only on the server. The exact shapes of `/api` and the tools go into
   of section 5. [check.py](rules/check.py) runs it on the worked
   example, the edge cases, receipts and statement lines in random order, and random
   histories of real charges, in which no month may be wrong unless something waits. The
-- **Mistakes in the program.** A panic in a request or a tool is answered as an internal
-  error and logged, its transaction is rolled back, and the process goes on.
   checks become the app's first test fixtures. Neither file is production code.
 
 ## 10. Edge cases

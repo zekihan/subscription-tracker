@@ -387,7 +387,6 @@ test("an amount keeps the currency and interval that it was typed with", async (
   const { subscription: old } = await change(page, "add_subscription", {
     name: "Old", amount: "50", interval_unit: "month", first_charge_on: "2026-01-05",
   });
-  await change(page, "change_price", { id: old!.id, first_charge_on: "2026-06-05", currency: "USD", amount: "10" });
   await change(page, "end_subscription", { id: old!.id, ends_on: "2026-04-05" });
   await change(page, "resume_subscription", { id: old!.id, first_charge_on: "2026-05-05", currency: "EUR", amount: "7" });
   await change(page, "end_subscription", { id: old!.id, ends_on: "2026-08-05" });
@@ -708,4 +707,87 @@ test("moving asks again when the chosen card was removed", async ({ page, signIn
   await move.click();
   await expect(dialog).toHaveCount(0);
   expect(await spotify()).toBe("Another");
+});
+
+test("a chosen currency isn't kept for another amount", async ({ page, signIn }) => {
+  await signIn();
+  const id = (await change(page, "add_subscription", {
+    name: "Editor", amount: "10", currency: "USD", interval_unit: "month", first_charge_on: "2026-08-05",
+  })).subscription!.id;
+  const editor = async () => (await snapshot(page)).subscriptions.find(sub => sub.id === id)!;
+  const { price } = await editor();
+  await page.goto(`/subscriptions/${id}`);
+  const dialog = page.getByRole("dialog");
+  for (const typed of [true, false]) {
+    await page.getByRole("button", { name: "Record charge" }).click();
+    await expect(dialog.getByLabel("Amount")).toHaveValue("10,00");
+    await dialog.getByLabel("Currency").selectOption("EUR");
+    if (typed) await dialog.getByLabel("Amount").fill("10,00");
+    await change(page, "update_price", { price_id: price.id, amount: "20", currency: "TRY" });
+    await dialog.getByRole("button", { name: "Record", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText("The price is now ₺20,00 monthly, so enter the amount again.");
+    await expect(dialog.getByLabel("Amount")).toHaveValue("");
+    await expect(dialog.getByLabel("Currency")).toHaveValue("EUR");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await change(page, "update_price", { price_id: price.id, amount: "10", currency: "USD" });
+    await page.reload();
+  }
+  expect((await editor()).charges.every(charge => charge.state === "assumed")).toBe(true);
+});
+
+test("the price can stay for an early payment whose date is corrected", async ({ page, signIn }) => {
+  await signIn();
+  const id = (await change(page, "add_subscription", {
+    name: "Editor", kind: "variable", currency: "TRY", interval_unit: "month", first_charge_on: "2026-09-10",
+  })).subscription!.id;
+  await change(page, "change_price", { id, kind: "fixed", amount: "100", from: "2026-12-10" });
+  await change(page, "record_charges", { id, charges: [{ date: "2026-12-08", amount: "110", currency: "TRY" }] });
+  await page.goto(`/subscriptions/${id}`);
+  const dialog = page.getByRole("dialog");
+  await page.getByTestId("charges").getByRole("button", { name: /^8 December/ }).click();
+  await dialog.getByRole("button", { name: /^8 December/ }).click();
+  const stays = dialog.getByLabel("The price stays");
+  await expect(stays).toBeVisible();
+  await dialog.getByLabel("Date", { exact: true }).fill("2026-12-07");
+  await expect(stays).toBeVisible();
+  await stays.check();
+  await dialog.getByRole("button", { name: "Correct" }).click();
+  await expect(dialog).toHaveCount(0);
+  const { charges } = (await snapshot(page)).subscriptions.find(sub => sub.id === id)!;
+  expect(charges.find(charge => charge.receipt)).toMatchObject({ billing_date: "2026-12-10", receipt: { date: "2026-12-07", keep_price: true } });
+});
+
+test("a pause can be added to the past", async ({ page, signIn }) => {
+  await signIn();
+  const id = (await change(page, "add_subscription", {
+    name: "Editor", amount: "100", currency: "TRY", interval_unit: "month", first_charge_on: "2026-01-05",
+  })).subscription!.id;
+  await change(page, "change_price", { id, amount: "200", from: "2026-09-05" });
+  await page.goto(`/subscriptions/${id}`);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Mark as cancelled" }).click();
+  await dialog.getByLabel("Ends on").fill("2026-03-05");
+  await dialog.getByRole("button", { name: "Mark as cancelled" }).click();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await dialog.getByLabel("First charge").fill("2026-06-05");
+  await dialog.getByRole("button", { name: "Resume" }).click();
+  await expect(page.locator(".toast").last()).toContainText("The price from 5 September 2026 (₺200,00, monthly) applies again.");
+  const { charges } = (await snapshot(page)).subscriptions.find(sub => sub.id === id)!;
+  expect(charges.map(({ date, amount }) => [date.slice(5, 7), amount.minor / 100])).toEqual([
+    ["12", 200], ["11", 200], ["10", 200], ["09", 200], ["08", 100], ["07", 100], ["06", 100], ["02", 100], ["01", 100],
+  ]);
+});
+
+test("no line runs through the label in the chart", async ({ page, signIn }) => {
+  await signIn();
+  await addExample(page);
+  await openTab(page, "Costs");
+  const label = page.locator("svg.plot .lab");
+  await expect(label).toHaveText("₺5.400 in February");
+  const [order, halo, behind] = await label.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.paintOrder, style.stroke, getComputedStyle(node.closest(".card")!).backgroundColor];
+  });
+  expect(order).toContain("stroke");
+  expect(halo).toBe(behind);
 });

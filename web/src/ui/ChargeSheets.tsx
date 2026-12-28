@@ -2,7 +2,7 @@ import { useState } from "react";
 import type React from "react";
 import { editable as editableAmount, formatMoney, HOME } from "../data/amounts.ts";
 import { longDate } from "../data/dates.ts";
-import { edited, priceOn, recordIn, subIn } from "../data/index.ts";
+import { billNear, edited, priceOn, recordIn, subIn } from "../data/index.ts";
 import type { Meaning } from "../data/index.ts";
 import { AmountField, priceAgain, useAmountReader } from "./fields.tsx";
 import { Choice, Field, SaveForm, Sheet, useApp, useDone, useDraft, useSave } from "./shared.tsx";
@@ -73,7 +73,9 @@ function ChargeFields({ draft, onChange, isNew }: { draft: Draft; onChange: (pat
 }
 
 /** What gives an amount its meaning. */
-const CHARGE_MEANING: Meaning<Draft> = { amount: ["currency", "source", "kind"], originalAmount: ["originalCurrency"] };
+const CHARGE_MEANING: Meaning<Draft> = {
+  amount: { unit: "currency", parts: ["source", "kind"] }, originalAmount: { unit: "originalCurrency", parts: [] },
+};
 
 /** Takes out what was typed for a receipt when a statement line, which is in lira, is shown now. */
 function fitSource<T extends Draft>(typed: Partial<T>, stored: T): Partial<T> {
@@ -264,7 +266,7 @@ export function EditChargeSheet({ sub: given, record: opened }: { sub: Subscript
   // An early or late payment is for the price of its billing date.
   const charge = sub.charges.find(({ receipt, statement }) => receipt?.id === record.id || statement?.id === record.id);
   const moved = draft.date !== stored.date || draft.billingDate !== stored.billingDate;
-  const price = priceOn(sub, (!moved && charge?.billing_date) || dayOf(draft));
+  const price = priceOn(sub, (moved ? draft.billingDate : charge?.billing_date) || billNear(sub, draft.date));
   const canKeep = draft.kind === "regular" && price.kind === "fixed";
 
   function submit(): void {

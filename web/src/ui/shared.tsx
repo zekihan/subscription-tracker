@@ -1,7 +1,7 @@
 import { cloneElement, createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import type React from "react";
 import type { ReactElement, ReactNode } from "react";
-import { differing, follow, getStore, newOp, seenIn } from "../data/index.ts";
+import { follow, getStore, newOp, seenIn } from "../data/index.ts";
 import type { Meaning, Op, StoreState, Typed } from "../data/index.ts";
 import type { OpResponse, OpResult, Snapshot } from "../types.ts";
 
@@ -148,7 +148,7 @@ export function useDraft<T extends object>(
     patch: change => {
       const next = { ...typed, ...change };
       const under = show(next);
-      setState({ stored: under, typed: differing(next, under), cleared: now.cleared.filter(field => !(field in change)) });
+      setState({ stored: under, typed: next, cleared: now.cleared.filter(field => !(field in change)) });
     },
   };
 }

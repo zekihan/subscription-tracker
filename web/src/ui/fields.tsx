@@ -206,7 +206,7 @@ export function useNewPrice(basis: Snapshot, first: string, on: (day: string) =>
 }
 
 /** What gives the amount of a price its meaning. */
-export const PRICE_MEANING: Meaning<PriceDraft> = { amount: ["kind", "currency", "unit", "count"] };
+export const PRICE_MEANING: Meaning<PriceDraft> = { amount: { unit: "currency", parts: ["kind", "unit", "count"] } };
 
 /** Asks for an amount again that was typed for another currency, interval or kind. */
 export function priceAgain(price: Price): string {

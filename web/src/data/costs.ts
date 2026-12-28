@@ -54,6 +54,7 @@ function add(lines: MonthLine[], sub: Subscription, minor: number, estimated: bo
     line.minor += minor;
     line.count += 1;
     line.estimated ||= estimated;
+    if (line.every !== every) line.every = "";
   } else {
     lines.push({ id: sub.id, name: sub.name, every, minor, count: 1, estimated });
   }
