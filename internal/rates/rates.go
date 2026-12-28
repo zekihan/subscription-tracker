@@ -38,7 +38,7 @@ const (
 	daysPerRequest = 3650
 	// How long to wait when the service says that it was asked too often: as long
 	// as it says, or else a minute.
-	usualPause, longestPause = time.Minute, 10 * time.Minute
+	usualPause, longestPause = time.Minute, updateEvery
 	// A day without a rate uses one from the week before it.
 	margin = store.RateAge
 	// What the service has no rates for is asked for again after this time.

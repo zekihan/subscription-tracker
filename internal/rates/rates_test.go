@@ -434,7 +434,7 @@ func TestHowLongToWait(t *testing.T) {
 
 	for header, want := range map[string]time.Duration{
 		"15": 15 * time.Second, "": time.Minute, "soon": time.Minute, "0": time.Second,
-		"-5": time.Second, "7200": 10 * time.Minute,
+		"-5": time.Second, "7200": 2 * time.Hour, "86400": 6 * time.Hour,
 		now.Add(90 * time.Second).Format(http.TimeFormat): 90 * time.Second,
 	} {
 		fetcher := New(nil, "", time.UTC, func() time.Time { return now })
