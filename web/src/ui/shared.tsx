@@ -114,6 +114,10 @@ const FIELD_NAMES: Record<string, string> = {
 
 /** Turns a refusal of the server into a sentence for the form. */
 export function sentence(message: string): string {
+  return message.split("\n").map(line => sentenceOf(line.replace(/^(\w+)\[\d+\](?:\.(\w+))?: /, (_, list: string, field?: string) => `${field ?? list} `))).join(" ");
+}
+
+function sentenceOf(message: string): string {
   const [first] = message.split(" ", 1);
   const text = FIELD_NAMES[first] ? FIELD_NAMES[first] + message.slice(first.length) : message;
   return text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");

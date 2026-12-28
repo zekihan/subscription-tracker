@@ -92,8 +92,11 @@ test("changes a price, records a statement line, ends and resumes, each with und
   await page.getByRole("button", { name: "Record charge" }).click();
   const record = page.getByRole("dialog", { name: "AWS: record charge" });
   await record.getByRole("button", { name: "Card statement" }).click();
-  await record.getByLabel("Date", { exact: true }).fill("2026-12-04");
+  await record.getByLabel("Date", { exact: true }).fill("2026-12-29");
   await record.getByLabel("Amount", { exact: true }).fill("242,38");
+  await record.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(record.getByRole("alert")).toHaveText("Date must not be in the future.");
+  await record.getByLabel("Date", { exact: true }).fill("2026-12-04");
   await record.getByRole("button", { name: "Record", exact: true }).click();
   await expect(page.getByTestId("charges").getByRole("listitem").first()).toHaveText("4 Decemberon the card statement, $4,70₺242,38");
   await back();

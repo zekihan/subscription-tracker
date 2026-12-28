@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -221,12 +222,12 @@ func at(value any, path string) any {
 		case map[string]any:
 			value = node[part]
 		case []any:
-			index := int(part[0] - '0')
 			if part == "len" {
 				return len(node)
 			}
 
-			if index >= len(node) {
+			index, err := strconv.Atoi(part)
+			if err != nil || index >= len(node) {
 				return nil
 			}
 

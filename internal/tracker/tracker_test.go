@@ -286,16 +286,16 @@ func TestInputChecks(t *testing.T) {
 		{OpChangePrice, `{"id":"{netflix}","from":"2026-12-01","first_charge_on":"2026-12-01"}`, "combined"},
 		{OpChangePrice, `{"id":"nope","amount":"5"}`, "not found"},
 		{OpRecordCharges, `{"id":"{aws}","charges":[]}`, "1 to 60"},
-		{OpRecordCharges, `{"id":"{aws}","charges":[{"amount":"5"}]}`, "currency is required"},
-		{OpRecordCharges, `{"id":"{aws}","charges":[{"currency":"USD"}]}`, "amount is required"},
+		{OpRecordCharges, `{"id":"{aws}","charges":[{"amount":"5"}]}`, "charges[0].currency: is required"},
+		{OpRecordCharges, `{"id":"{aws}","charges":[{"currency":"USD"}]}`, "charges[0].amount: is required"},
 		{OpRecordCharges, `{"id":"{aws}","charges":[
-			{"source":"statement","amount":"5","currency":"TRY"}]}`, "date is required"},
+			{"source":"statement","amount":"5","currency":"TRY"}]}`, "charges[0].date: is required"},
 		{OpRecordCharges, `{"id":"{aws}","charges":[
 			{"source":"statement","amount":"5","currency":"USD","date":"2026-12-04"}]}`, "must be TRY"},
 		{OpRecordCharges, `{"id":"{aws}","charges":[
 			{"amount":"5","currency":"USD","date":"2026-12-29"}]}`, "future"},
 		{OpRecordCharges, `{"id":"{aws}","charges":[{"source":"statement","amount":"5",
-			"currency":"TRY","date":"2026-12-04","original_amount":"1"}]}`, "belong together"},
+			"currency":"TRY","date":"2026-12-04","original_amount":"1"}]}`, "needs original_currency"},
 		{OpRecordCharges, `{"id":"{aws}","charges":[{"amount":"5","currency":"USD",
 			"original_amount":"1","original_currency":"USD"}]}`, "only for a statement line"},
 		{OpRecordCharges, `{"id":"{aws}","charges":[{"kind":"refund","amount":"5",
@@ -335,8 +335,11 @@ func TestRecordingDates(t *testing.T) {
 
 	fixture.add("later", `{"name":"Later","kind":"variable","interval_unit":"month",
 		"first_charge_on":"2027-03-01"}`)
-	fixture.refuse(OpRecordCharges,
-		`{"id":"{later}","charges":[{"amount":"5","currency":"TRY"}]}`, "date is required")
+	fixture.refuse(
+		OpRecordCharges,
+		`{"id":"{later}","charges":[{"amount":"5","currency":"TRY"}]}`,
+		"charges[0].date: is required",
+	)
 	fixture.check(fixture.must("get_overview", `{}`),
 		map[string]any{"unknown.0.name": "Later", "unknown.0.reason": "no_amount"})
 }

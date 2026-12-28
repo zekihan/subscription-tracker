@@ -209,24 +209,33 @@ func (sub *subscription) matches(tokens []string) bool {
 
 // GetInput is the input of get_subscription.
 type GetInput struct {
-	ID    string `json:"id,omitempty"`
-	Query string `json:"query,omitempty"`
+	ChargesFrom *string `json:"charges_from,omitempty"`
+	ChargesTo   *string `json:"charges_to,omitempty"`
+	ID          string  `json:"id,omitempty"`
+	Query       string  `json:"query,omitempty"`
 }
 
 // GetOutput is one subscription, or those that a query matches.
 type GetOutput struct {
 	Subscription *SubscriptionDetail `json:"subscription"`
+	OlderCharges *OlderCharges       `json:"older_charges"`
 	Candidates   []Named             `json:"candidates"`
 }
 
-// GetSubscription returns everything about one subscription.
+// GetSubscription returns everything about one subscription, but only its
+// newest charges.
 func (svc *Service) GetSubscription(ctx context.Context, input *GetInput) (GetOutput, error) {
 	if (input.ID == "") == (input.Query == "") {
 		return GetOutput{}, invalid("id or query", "is needed, and only one of them")
 	}
 
+	shown, err := input.period(svc.today())
+	if err != nil {
+		return GetOutput{}, err
+	}
+
 	return read(ctx, svc, func(current *state) (GetOutput, error) {
-		output := GetOutput{Subscription: nil, Candidates: []Named{}}
+		output := GetOutput{Subscription: nil, OlderCharges: nil, Candidates: []Named{}}
 
 		var found []*subscription
 
@@ -252,9 +261,15 @@ func (svc *Service) GetSubscription(ctx context.Context, input *GetInput) (GetOu
 
 		switch len(found) {
 		case 0:
-			return output, &Error{Code: CodeNotFound, Message: "no subscription matches the query"}
+			return output, &Error{
+				Code:    CodeNotFound,
+				Message: "no subscription matches the query",
+				field:   "",
+				rule:    "",
+			}
 		case 1:
 			detail := current.detail(found[0])
+			output.OlderCharges = detail.show(shown)
 			output.Subscription = &detail
 		default:
 			for _, sub := range found {
@@ -516,9 +531,10 @@ type UpcomingInput struct {
 
 // UpcomingOutput lists what is coming up.
 type UpcomingOutput struct {
-	Today     date.Date  `json:"today"`
-	Upcoming  []Upcoming `json:"upcoming"`
-	RatesFrom *date.Date `json:"rates_from"`
+	Today     date.Date     `json:"today"`
+	Upcoming  []Upcoming    `json:"upcoming"`
+	Later     *LaterCharges `json:"later"`
+	RatesFrom *date.Date    `json:"rates_from"`
 }
 
 // UpcomingCharges returns what is coming up in date order.
@@ -540,8 +556,10 @@ func (svc *Service) UpcomingCharges(
 			return UpcomingOutput{}, err
 		}
 
+		lines, later := nearest(current.upcoming(subs, within))
+
 		return UpcomingOutput{
-			Today: current.today, Upcoming: current.upcoming(subs, within),
+			Today: current.today, Upcoming: lines, Later: later,
 			RatesFrom: current.ratesFrom(subs),
 		}, nil
 	})

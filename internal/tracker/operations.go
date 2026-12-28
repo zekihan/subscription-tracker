@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
-	"strings"
 )
 
 // Operation runs a request with its JSON input.
@@ -73,17 +73,26 @@ func decodeInput(raw json.RawMessage, into any) error {
 		raw = json.RawMessage("{}")
 	}
 
+	err := decodeStrictly(raw, into)
+	if err != nil {
+		return inputError(err)
+	}
+
+	return nil
+}
+
+func decodeStrictly(raw []byte, into any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 
 	err := decoder.Decode(into)
 	if err != nil {
-		return invalid("the input", "is not valid: "+strings.TrimPrefix(err.Error(), "json: "))
+		return err //nolint:wrapcheck // inputError explains it.
 	}
 
 	_, err = decoder.Token()
-	if err != io.EOF {
-		return invalid("the input", "must be one JSON object")
+	if !errors.Is(err, io.EOF) {
+		return invalid(wholeInput, "must be one JSON object")
 	}
 
 	return nil

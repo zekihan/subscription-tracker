@@ -225,7 +225,10 @@ func (current *state) waitingView(sub *subscription, waiting *rules.Waiting) Cha
 
 func (current *state) waitingFor(waiting *rules.Waiting) *Waiting {
 	mine := waiting.Records()
-	view := &Waiting{Reason: waiting.Reason, Text: "", Others: []Other{}, Answers: []string{}}
+	view := &Waiting{
+		ChargeID: mine[0].ID, Reason: waiting.Reason, Text: "", Others: []Other{},
+		Answers: []string{},
+	}
 	texts := make([]string, 0, len(waiting.Hits))
 
 	for _, hit := range waiting.Hits {

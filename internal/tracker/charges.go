@@ -87,17 +87,22 @@ func (svc *Service) RecordCharges(ctx context.Context, input *RecordInput) (Reco
 			return RecordOutput{}, invalid("charges", "must have 1 to 60 entries")
 		}
 
+		records, err := current.newRecords(sub, input.Charges)
+		if err != nil {
+			return RecordOutput{}, err
+		}
+
 		waited := waitingRecords(sub)
 
 		var (
 			added, filled []*rules.Record
-			outcomes      = make([]rules.Recorded, 0, len(input.Charges))
+			outcomes      = make([]rules.Recorded, 0, len(records))
 		)
 
-		for index := range input.Charges {
-			record, copies, inputErr := current.newRecord(sub, &input.Charges[index])
-			if inputErr != nil {
-				return RecordOutput{}, inputErr
+		for index, record := range records {
+			copies := 1
+			if given := input.Charges[index].Copies; given != nil {
+				copies = *given
 			}
 
 			outcome := sub.Record(record, copies, newID)
@@ -114,13 +119,7 @@ func (svc *Service) RecordCharges(ctx context.Context, input *RecordInput) (Reco
 			output.Results = append(output.Results, current.recordResult(sub, outcome))
 		}
 
-		for _, waiting := range sub.Waiting() {
-			if !slices.ContainsFunc(waiting.Records(), func(record *rules.Record) bool {
-				return waited[record] || slices.Contains(added, record)
-			}) {
-				output.NowWaiting = append(output.NowWaiting, current.waitingView(sub, waiting))
-			}
-		}
+		output.NowWaiting = current.nowWaiting(sub, outcomes, output.Results, waited)
 
 		output.Changed, err = current.commit(
 			ctx, OpRecordCharges, sub.row.Name+": "+current.recordedText(added, filled), sub.row.ID,
@@ -129,6 +128,35 @@ func (svc *Service) RecordCharges(ctx context.Context, input *RecordInput) (Reco
 
 		return output, err
 	})
+}
+
+// nowWaiting returns the charges that wait because of the new ones, and those
+// of the entries themselves that no result has, as with copies.
+func (current *state) nowWaiting(
+	sub *subscription, outcomes []rules.Recorded, results []RecordResult,
+	waited map[*rules.Record]bool,
+) []Charge {
+	charges := []Charge{}
+
+	for _, waiting := range sub.Waiting() {
+		view := current.waitingView(sub, waiting)
+
+		if slices.ContainsFunc(results, func(result RecordResult) bool {
+			return result.Waiting != nil && result.Waiting.ChargeID == view.Waiting.ChargeID
+		}) {
+			continue
+		}
+
+		if !slices.ContainsFunc(waiting.Records(), func(record *rules.Record) bool {
+			return waited[record]
+		}) || slices.ContainsFunc(outcomes, func(outcome rules.Recorded) bool {
+			return slices.ContainsFunc(outcome.Matches, waiting.Has)
+		}) {
+			charges = append(charges, view)
+		}
+	}
+
+	return charges
 }
 
 func waitingRecords(sub *subscription) map[*rules.Record]bool {
@@ -188,6 +216,8 @@ func (current *state) recordResult(sub *subscription, outcome rules.Recorded) Re
 	for _, waiting := range sub.Waiting() {
 		if slices.ContainsFunc(records, waiting.Has) {
 			result.Waiting = current.waitingFor(waiting)
+
+			break
 		}
 	}
 
@@ -212,16 +242,29 @@ func (current *state) recordResult(sub *subscription, outcome rules.Recorded) Re
 	return result
 }
 
-func (current *state) newRecord(
-	sub *subscription, input *ChargeInput,
-) (*rules.Record, int, error) {
-	copies := 1
-	if input.Copies != nil {
-		copies = *input.Copies
+// newRecords checks every entry before the first one is recorded.
+func (current *state) newRecords(
+	sub *subscription, entries []ChargeInput,
+) ([]*rules.Record, error) {
+	var found problems
+
+	records := make([]*rules.Record, 0, len(entries))
+
+	for index := range entries {
+		record, errs := current.newRecord(sub, &entries[index])
+		found.at("charges", index, errs...)
+
+		records = append(records, record)
 	}
 
-	if copies < 1 || copies > maxCopies {
-		return nil, 0, invalid("copies", "must be between 1 and 20")
+	return records, found.refusal()
+}
+
+func (current *state) newRecord(sub *subscription, input *ChargeInput) (*rules.Record, []error) {
+	var errs []error
+
+	if input.Copies != nil && (*input.Copies < 1 || *input.Copies > maxCopies) {
+		errs = append(errs, invalid("copies", "must be between 1 and 20"))
 	}
 
 	record := &rules.Record{
@@ -245,7 +288,7 @@ func (current *state) newRecord(
 	}
 
 	if input.Amount == nil {
-		return nil, 0, invalid("amount", "is required")
+		errs = append(errs, invalid("amount", "is required"))
 	}
 
 	switch {
@@ -254,19 +297,19 @@ func (current *state) newRecord(
 	case input.Source == rules.Statement:
 		record.Currency = money.Home
 	default:
-		return nil, 0, invalid("currency", "is required")
+		errs = append(errs, invalid("currency", "is required"))
 	}
 
 	if input.Date == nil {
 		on, err := current.usualDate(sub, input)
 		if err != nil {
-			return nil, 0, err
+			errs = append(errs, err)
 		}
 
 		record.On = on
 	}
 
-	return record, copies, current.applyCharge(record, fields)
+	return record, append(errs, current.applyCharge(record, fields)...)
 }
 
 func optional[T any](value *T) Optional[T] {
@@ -312,8 +355,23 @@ type UpdateChargeInput struct {
 	Note             *string               `json:"note,omitempty"`
 }
 
-// applyCharge changes a record by the fields that were given and checks it.
-func (current *state) applyCharge(record *rules.Record, fields *UpdateChargeInput) error {
+// applyCharge changes a record by the fields that were given, and returns
+// everything that is wrong with them.
+func (current *state) applyCharge(record *rules.Record, fields *UpdateChargeInput) []error {
+	err := applySource(record, fields)
+	if err != nil {
+		// What the other fields may be depends on it.
+		return []error{err}
+	}
+
+	return slices.DeleteFunc([]error{
+		current.applyDate(record, fields), applyAmount(record, fields),
+		applyOriginal(record, fields), applyBillingDate(record, fields),
+		applyRemarks(record, fields),
+	}, func(err error) bool { return err == nil })
+}
+
+func applySource(record *rules.Record, fields *UpdateChargeInput) error {
 	if fields.Source != nil {
 		record.Source = *fields.Source
 	}
@@ -330,6 +388,10 @@ func (current *state) applyCharge(record *rules.Record, fields *UpdateChargeInpu
 		return invalid("kind", "must be regular, extra or refund")
 	}
 
+	return nil
+}
+
+func (current *state) applyDate(record *rules.Record, fields *UpdateChargeInput) error {
 	if fields.Date != nil {
 		on, err := parseDate("date", *fields.Date)
 		if err != nil {
@@ -343,20 +405,14 @@ func (current *state) applyCharge(record *rules.Record, fields *UpdateChargeInpu
 		return invalid("date", "must not be in the future")
 	}
 
-	err := applyAmount(record, fields)
-	if err != nil {
-		return err
-	}
-
-	err = applyOriginal(record, fields)
-	if err != nil {
-		return err
-	}
-
-	return applyRemarks(record, fields)
+	return nil
 }
 
 func applyAmount(record *rules.Record, fields *UpdateChargeInput) error {
+	if record.Currency == "" && (fields.Amount == nil || fields.Currency == nil) {
+		return nil // newRecord says what is missing.
+	}
+
 	if fields.Currency != nil {
 		code, err := parseCurrency("currency", *fields.Currency)
 		if err != nil {
@@ -412,7 +468,7 @@ func parseOriginal(before *money.Amount, fields *UpdateChargeInput) (*money.Amou
 	}
 
 	if (amount == nil) != (currency == nil) {
-		return nil, invalid("original_amount and original_currency", "belong together")
+		return nil, invalid("original_amount", "needs original_currency, and the other way round")
 	}
 
 	if amount == nil {
@@ -437,7 +493,7 @@ func parseOriginal(before *money.Amount, fields *UpdateChargeInput) (*money.Amou
 	return &money.Amount{Minor: minor, Currency: code}, nil
 }
 
-func applyRemarks(record *rules.Record, fields *UpdateChargeInput) error {
+func applyBillingDate(record *rules.Record, fields *UpdateChargeInput) error {
 	if fields.BillingDate.Set {
 		on, err := parseOptionalDate("billing_date", fields.BillingDate.pointer())
 		if err != nil {
@@ -451,6 +507,10 @@ func applyRemarks(record *rules.Record, fields *UpdateChargeInput) error {
 		return invalid("billing_date", "is only for a regular charge")
 	}
 
+	return nil
+}
+
+func applyRemarks(record *rules.Record, fields *UpdateChargeInput) error {
 	if fields.KeepPrice != nil {
 		record.KeepPrice = *fields.KeepPrice
 	}
@@ -493,7 +553,9 @@ func (svc *Service) UpdateCharge(
 		before := *record
 
 		sub.Correct(record, current.stamp, newID, func(record *rules.Record) {
-			err = current.applyCharge(record, input)
+			if errs := current.applyCharge(record, input); len(errs) > 0 {
+				err = errs[0]
+			}
 		})
 
 		if err != nil {
@@ -663,10 +725,14 @@ func (svc *Service) RemoveCharges(
 
 		records := make(map[*subscription][]*rules.Record)
 
-		for _, id := range input.ChargeIDs {
+		var found problems
+
+		for index, id := range input.ChargeIDs {
 			sub, record, err := current.findCharge(id)
 			if err != nil {
-				return RemoveChargesOutput{}, err
+				found.at("charge_ids", index, err)
+
+				continue
 			}
 
 			if !slices.Contains(subs, sub) {
@@ -676,6 +742,11 @@ func (svc *Service) RemoveCharges(
 
 			records[sub] = append(records[sub], record)
 			texts = append(texts, current.recordOnText(record))
+		}
+
+		err := found.refusal()
+		if err != nil {
+			return RemoveChargesOutput{}, err
 		}
 
 		output := RemoveChargesOutput{
@@ -700,8 +771,6 @@ func (svc *Service) RemoveCharges(
 		if len(texts) > 2 { //nolint:mnd // More would be a long line.
 			text = counted(len(texts), "charge", "charges")
 		}
-
-		var err error
 
 		output.Changed, err = current.commit(
 			ctx, OpRemoveCharges, joined(names)+": "+text+" removed", ids...,

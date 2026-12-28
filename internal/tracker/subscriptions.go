@@ -107,6 +107,13 @@ func (current *state) newInput(input *AddInput) (*subscription, error) {
 		return nil, err
 	}
 
+	found := input.wrongNames()
+
+	err = found.refusal()
+	if err != nil {
+		return nil, err
+	}
+
 	sub := current.newSubscription(&store.Subscription{
 		Seats: nil, PaidWith: nil, NoticeDays: nil, ID: newID(), Name: name, Account: "", Notes: "",
 		StatementNames: nil, Tags: nil, Members: nil, EndDates: nil, CreatedAt: current.stamp,
@@ -265,6 +272,11 @@ func (svc *Service) UpdateSubscription(
 			}
 		}
 
+		err = input.checkNames()
+		if err != nil {
+			return ChangeOutput{}, err
+		}
+
 		details := input.Details
 		details.Tags = edited(details.Tags, before.Tags, input.AddTags, input.RemoveTags)
 		details.Members = edited(
@@ -288,6 +300,25 @@ func (svc *Service) UpdateSubscription(
 
 		return ChangeOutput{Changed: result, Subscription: current.view(sub)}, err
 	})
+}
+
+func (input *UpdateInput) checkNames() error {
+	found := input.wrongNames()
+	found.names("add_tags", input.AddTags)
+	found.names("add_members", input.AddMembers)
+	found.names("add_statement_names", input.AddStatementNames)
+
+	return found.refusal()
+}
+
+func (details *Details) wrongNames() problems {
+	var found problems
+
+	found.names("tags", details.Tags.Value)
+	found.names("members", details.Members.Value)
+	found.names("statement_names", details.StatementNames.Value)
+
+	return found
 }
 
 // edited returns a list with names added and removed.

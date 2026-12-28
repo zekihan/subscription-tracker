@@ -204,7 +204,9 @@ func (svc *Service) Undo(ctx context.Context, input *UndoInput) (UndoOutput, err
 		}
 
 		if change == nil {
-			return UndoOutput{}, &Error{Code: CodeNotFound, Message: "change_id not found"}
+			return UndoOutput{}, &Error{
+				Code: CodeNotFound, Message: "change_id not found", field: "", rule: "",
+			}
 		}
 
 		earlier, err := current.undoneBefore(ctx, change.ID)

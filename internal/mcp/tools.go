@@ -192,12 +192,19 @@ func readTools() []tool {
 		{
 			name: "get_subscription",
 			description: "Everything about one subscription: all fields, every price with its ID, the charges in TRY and as billed with their " +
-				"IDs, fixed prices that are assumed to have been paid, and missing amounts. A query that matches several returns candidates: ask which one.",
+				"IDs, fixed prices that are assumed to have been paid, and missing amounts. The charges go back 13 months, 60 at most; " +
+				"older_charges says how many are older and from when to when, for another call with charges_from or charges_to. A query that matches several returns candidates: ask which one.",
 			input: object(map[string]any{
 				"id": id(
 					"subscription",
 				),
 				"query": text("Beginnings of words in its name; use instead of id."),
+				"charges_from": text(
+					"Only charges from this day on, YYYY-MM-DD. Default 13 months ago. Those that wait are always there.",
+				),
+				"charges_to": text(
+					"Only charges up to this day, to go further back: the \"to\" of older_charges.",
+				),
 			}),
 		},
 		{
@@ -210,7 +217,7 @@ func readTools() []tool {
 		{
 			name: "upcoming_charges",
 			description: "What is due in the next days, the next charge of anything billed less often than monthly however far away it is, " +
-				"end dates, new prices, and the last day to cancel.",
+				"end dates, new prices, and the last day to cancel. Up to 100 lines; later says how many monthly charges are left out.",
 			input: object(
 				with(filters(), map[string]any{"within_days": number("0-730, default 30.")}),
 			),
@@ -342,7 +349,8 @@ func chargeTools() []tool {
 			description: "Record what was charged: receipts, card statement lines, extras and refunds. Fixed prices count without this; variable " +
 				"ones need it. A receipt and a statement line of the same charge are paired by themselves, and reading the same mail again adds " +
 				"nothing. Each entry gets a result: counted (with its billing date), repeat, already recorded, removed before, or waiting with " +
-				"the reason. Ask the owner about what waits, also in now_waiting, and answer with decide_charge.",
+				"the reason. Ask the owner about what waits, also in now_waiting, and answer with decide_charge and the charge_id in waiting. " +
+				"Nothing is recorded when an entry is wrong; the error names each one, counted from charges[0].",
 			input: object(map[string]any{
 				"id": id("subscription"),
 				"charges": map[string]any{
@@ -364,8 +372,10 @@ func chargeTools() []tool {
 				"and counts too; this also counts a repeat and brings back a removed charge. replace: other_id was wrong and is removed. " +
 				"dismiss: this one is wrong and is removed. Never answer without asking the owner.",
 			input: object(map[string]any{
-				"charge_id": id("waiting charge"),
-				"answer":    enum("The owner's answer.", "pair", "add", "replace", "dismiss"),
+				"charge_id": text(
+					"The charge_id in its waiting. For a repeat or a removed charge, its own ID.",
+				),
+				"answer": enum("The owner's answer.", "pair", "add", "replace", "dismiss"),
 				"other_id": text(
 					"The other charge, for pair and replace: an id from the waiting charge's others.",
 				),

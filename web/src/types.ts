@@ -69,6 +69,7 @@ export interface ChargeRecord {
 }
 
 export interface Waiting {
+  charge_id: string;
   reason: string;
   text: string;
   others: { id: string; text: string; can_pair: boolean }[];

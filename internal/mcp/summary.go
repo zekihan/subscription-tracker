@@ -27,12 +27,26 @@ func summary(tool string, output any) string {
 			return fmt.Sprintf("%d subscriptions match: ask which one", len(value.Candidates))
 		}
 
-		return value.Subscription.Name + ", " + value.Subscription.Status
+		text := value.Subscription.Name + ", " + value.Subscription.Status
+		if older := value.OlderCharges; older != nil {
+			text += fmt.Sprintf("; %d older charges since %s are left out", older.Count, older.From)
+		}
+
+		return text
 	case tracker.MonthsOutput:
 		return fmt.Sprintf("%d months: %s charged, %s scheduled",
 			len(value.Months), value.ActualTotal.Text, value.ScheduledTotal.Text)
 	case tracker.UpcomingOutput:
-		return fmt.Sprintf("%d lines coming up", len(value.Upcoming))
+		text := fmt.Sprintf("%d lines coming up", len(value.Upcoming))
+		if value.Later != nil {
+			text += fmt.Sprintf(
+				"; %d more from %s on are left out",
+				value.Later.Count,
+				value.Later.From,
+			)
+		}
+
+		return text
 	case tracker.AddOutput:
 		return addSummary(&value)
 	case tracker.RecordOutput:

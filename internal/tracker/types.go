@@ -139,10 +139,12 @@ type Charge struct {
 
 // Waiting says why a charge waits and how the owner can answer.
 type Waiting struct {
-	Reason  string   `json:"reason"`
-	Text    string   `json:"text"`
-	Others  []Other  `json:"others"`
-	Answers []string `json:"answers"`
+	// ChargeID is the one to give to decide_charge.
+	ChargeID string   `json:"charge_id"`
+	Reason   string   `json:"reason"`
+	Text     string   `json:"text"`
+	Others   []Other  `json:"others"`
+	Answers  []string `json:"answers"`
 }
 
 // Other is a charge that stands in the way of a waiting one.

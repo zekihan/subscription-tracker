@@ -23,19 +23,26 @@ const (
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// The parts of the message about one field.
+	field, rule string
 }
 
 func (err *Error) Error() string { return err.Message }
 
 func invalid(field, rule string) *Error {
-	return &Error{Code: CodeInvalid, Message: field + " " + rule}
+	return &Error{Code: CodeInvalid, Message: field + " " + rule, field: field, rule: rule}
 }
 
 func notFound(what string) *Error {
-	return &Error{Code: CodeNotFound, Message: what + " not found; it may have been removed"}
+	return &Error{
+		Code: CodeNotFound, Message: what + " not found; it may have been removed",
+		field: "", rule: "",
+	}
 }
 
-func conflict(message string) *Error { return &Error{Code: CodeConflict, Message: message} }
+func conflict(message string) *Error {
+	return &Error{Code: CodeConflict, Message: message, field: "", rule: ""}
+}
 
 // refused turns a refusal by the rules into an Error.
 func refused(err error) error {

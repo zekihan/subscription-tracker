@@ -379,6 +379,8 @@ func (current *state) members(except *subscription) []string {
 	return names
 }
 
+// cleanNames writes names in one way. That each has a good length was checked
+// before.
 func cleanNames(
 	field string,
 	input []string,
@@ -389,10 +391,6 @@ func cleanNames(
 
 	for _, name := range input {
 		name = trimName(name)
-		if name == "" || utf8.RuneCountInString(name) > maxName {
-			return nil, invalid(field, "must have names of 1 to 100 characters")
-		}
-
 		if containsName(names, name) {
 			continue
 		}

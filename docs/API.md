@@ -18,6 +18,10 @@ TypeScript (`web/src/types.ts`) must match this file. The rules are in
 - An error is `{"error": {"code", "message"}}`, with the codes `invalid` (400),
   `unauthenticated` (401), `forbidden` (403), `not_found` (404), `conflict` (409) and
   `internal` (500).
+- What is wrong with an entry of a list is named by its place, counted from 0, such as
+  `charges[3].date: must not be in the future` or `tags[1]: must have 1 to 100 characters`.
+  The message has one line for each problem, up to ten, and then `and 2 more`. Such a
+  request changes nothing.
 
 ## Types
 
@@ -114,6 +118,7 @@ interface Record {                  // one receipt or statement line
 }
 
 interface Waiting {
+  charge_id: string;                // what decide_charge takes for this charge
   reason: string;                   // a stable code
   text: string;                     // a sentence for the owner
   others: { id: string; text: string; can_pair: boolean }[];
@@ -222,9 +227,9 @@ with the reason. Every tool that changes something also returns:
 | --- | --- | --- |
 | `get_overview` | `tag?` | `today`, `month`, `so_far`, `to_come`, `estimated_monthly`, `estimated_yearly`, `unknown[]`, `missing[]`, `not_converted[]`, `rates_from`, `to_check[]`, `upcoming[]` |
 | `list_subscriptions` | `status?` (`current`, `ended`, `all`), `tag?`, `member?`, `paid_with?`, `query?` | `subscriptions[]`, `estimated_monthly`, `unknown[]`, `rates_from` |
-| `get_subscription` | `id` or `query` | `subscription` (`SubscriptionDetail`), or `candidates[]` when several match |
+| `get_subscription` | `id` or `query`, `charges_from?`, `charges_to?` | `subscription` (`SubscriptionDetail`) and `older_charges`, or `candidates[]` when several match |
 | `monthly_costs` | `from?`, `to?`, `id?`, `tag?`, `member?`, `paid_with?` | `months[]`, `actual_total`, `scheduled_total`, `rates_from` |
-| `upcoming_charges` | `within_days?` (0–730, default 30), `tag?`, `member?`, `paid_with?` | `today`, `upcoming[]`, `rates_from` |
+| `upcoming_charges` | `within_days?` (0–730, default 30), `tag?`, `member?`, `paid_with?` | `today`, `upcoming[]`, `later`, `rates_from` |
 | `list_payment_methods` | none | `payment_methods[]`, each with its `subscriptions[]` |
 | `list_history` | `subscription_id?`, `limit?` (1–100, default 20), `cursor?` | `changes[]`, `next_cursor` |
 
@@ -233,6 +238,15 @@ with the reason. Every tool that changes something also returns:
 - A month has `month`, `actual` (`null` ahead), `scheduled` (`null` in the past),
   `missing[]`, `not_converted[]`, `unknown[]`, and up to 3 months `charges[]` with
   `subscription_id`, `name`, `date`, `kind`, `amount`, `cost` and `estimated`.
+- The charges of `get_subscription` go back to `charges_from`, 13 months without it, and
+  are the newest 60 at most. Charges that wait are always there and don't count towards
+  the 60. The prices and missing amounts are complete.
+- `older_charges` is `null` or `{from, to, count, removed}`: how many charges before those
+  are left out, how many removed records, and the first and last day of them. Another call
+  with `charges_to` set to its `to` goes further back; `charges_to` alone has no first day.
+- `upcoming[]` of `upcoming_charges` has at most 100 lines. `later` is `null` or
+  `{from, count}`: the charges that are left out, the last of the monthly or more frequent
+  ones, and the day of the first of them.
 - `monthly_costs` covers at most 20 years, and at most 10 years ahead.
 
 ### Subscriptions and prices
@@ -266,7 +280,10 @@ The price fields are `kind`, `amount`, `currency`, `interval_unit`, `interval_co
   `note?` and `copies?`.
 - Its entry in `results[]` has `result` (`counted`, `repeat`, `already recorded`,
   `removed before`, `waiting`), `charge_ids[]`, `date`, `billing_date` and `waiting`.
-- `now_waiting[]` lists charges recorded earlier that wait because of these.
+- `charge_ids[]` has every matching record, so with `copies` it has several. Which of them
+  waits is `waiting.charge_id`.
+- `now_waiting[]` lists the other charges that wait: earlier ones that wait because of
+  these, and further copies when more than one waits.
 
 ### Payment methods and undo
 

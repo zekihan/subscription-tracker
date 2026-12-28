@@ -477,7 +477,7 @@ Each of these changes starts from the tables above:
 | --- | --- | --- |
 | `get_overview` | `tag?` | What Home shows: this month so far and still to come, the estimate, the To check list and the upcoming charges |
 | `list_subscriptions` | `status?` (`current` by default, `ended`, `all`), `tag?`, `member?`, `paid_with?`, `query?` | Each subscription with its price, next charge, statement names and estimated monthly cost, and the total |
-| `get_subscription` | `id` or `query` | Every field, the prices, the charges in TRY and as billed, assumed ones included, and the missing amounts |
+| `get_subscription` | `id` or `query`, `charges_from?` (default 13 months ago), `charges_to?` | Every field, the prices, the charges in TRY and as billed, assumed ones included, and the missing amounts. It says how many older charges there are and from when to when |
 | `monthly_costs` | `from?`, `to?` (months, by default the current one), `id?`, `tag?`, `member?`, `paid_with?` (the payment method now) | What each past month cost, with missing amounts, and what is scheduled in coming months. Up to 3 months list their charges; longer ranges give totals |
 | `upcoming_charges` | `within_days?` (default 30, at most 730), `tag?`, `member?`, `paid_with?` | The list in [Upcoming charges](#upcoming-charges) |
 | `list_payment_methods` | none | Each with its digits, expiry date and subscriptions |
@@ -487,7 +487,7 @@ Each of these changes starts from the tables above:
 | `change_price` | `id`, `from?` (default the next billing date) or `first_charge_on?` to move the billing day, and the price fields that change | Adds a price from that day |
 | `update_price` | `price_id`, any field in [Price](#price) except `starts_period` | Corrects a current or old price. The billing day follows a corrected first charge date unless it is given too |
 | `remove_price` | `price_id` | Deletes a price that never applied |
-| `record_charges` | `id`, `charges[]` (1–60, described below) | Records them, with one result each: `counted` with the billing date it is for, `repeat`, `already recorded`, `removed before`, or `waiting` with the reason. Names earlier ones that wait because of them |
+| `record_charges` | `id`, `charges[]` (1–60, described below) | Records them, with one result each: `counted` with the billing date it is for, `repeat`, `already recorded`, `removed before`, or `waiting` with the reason. Names the others that wait because of them |
 | `decide_charge` | `charge_id`, `answer` (`pair`, `add`, `replace`, `dismiss`), `other_id?` | Gives the owner's answer about a waiting charge. `add` also makes a repeat count and brings back a removed one. `other_id` names the other one for `pair` and `replace`. Refused when that one no longer stands in the way |
 | `update_charge` | `charge_id`, any field in [Recorded charge](#recorded-charge) except `decision` and `removed_at` | Corrects it, or keeps the price although it differs |
 | `remove_charges` | `charge_ids[]` | Removes them, a receipt with its repeats. A pair has two |
@@ -523,6 +523,14 @@ For all tools:
   form, because "1.299" could mean two things. Results give them as text
   ("1.299,90 TRY") and as integers.
 - A `query` that matches several subscriptions returns the candidates.
+- An answer stays small enough for an agent, also after years. `get_subscription` has at
+  most 60 charges, the newest ones, and every waiting one; `upcoming_charges` has at most
+  100 lines and leaves out the last of the monthly charges first. Both say what they leave
+  out. The PWA gets everything.
+- A waiting charge has one `charge_id`, the one that `decide_charge` takes, wherever it is
+  returned.
+- A list with a wrong entry is refused as a whole. The error names every wrong entry, up
+  to ten, such as "charges[3].date: must not be in the future".
 - The first seven tools are marked read-only and the four `remove_` tools destructive, so
   that Claude and ChatGPT can ask before running them.
 - Only the JSON export and signing out have no tool.
