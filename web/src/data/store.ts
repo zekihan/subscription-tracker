@@ -252,12 +252,18 @@ export class Store {
     const generation = this.generation;
     this.setState({ signedOut: true, snapshot: null, toasts: [] });
     this.tell("signed-out");
+    await this.deleteCopy(generation);
+    return true;
+  }
+
+  /** Deletes the copy of an ended session, again and again until it is gone, like a sign-out does. */
+  private async deleteCopy(generation: number | undefined, delay = 1000): Promise<void> {
     try {
       await clearLocal(await this.db(), { expectedGeneration: generation });
     } catch {
       this.resetDb();
+      setTimeout(() => void this.deleteCopy(generation, Math.min(delay * 2, 30000)), delay);
     }
-    return true;
   }
 
   /**

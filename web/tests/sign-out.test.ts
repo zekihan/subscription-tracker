@@ -364,6 +364,37 @@ test("a failed purge is retried together with the logout", { timeout: 5000 }, as
   db.close();
 });
 
+test("the copy of an ended session is deleted once that is possible", { timeout: 5000 }, async t => {
+  server(t, () => new Response(null, { status: 204 }));
+  let failing = false;
+  failTransactions(t, args => failing && Array.isArray(args[0]) && args[1] === "readwrite");
+  const tab = new Store();
+  await tab.startup();
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  failing = true;
+  await assert.rejects(tab.fetchHistory(""));
+  assert.equal(tab.getState().signedOut, true);
+  const stored = async () => {
+    const db = await openTrackerDB();
+    const { snapshot } = await readLocal(db);
+    db.close();
+    return snapshot;
+  };
+  assert.deepEqual(await stored(), privateSnapshot);
+
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await stored(), privateSnapshot);
+
+  failing = false;
+  while (await stored()) {
+    t.mock.timers.tick(2000);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(tab.getState().signedOut, true);
+});
+
 test("a stale cleanup does not remove a newer pending sign-out", { timeout: 5000 }, async t => {
   let answer = 204;
   const { calls } = server(t, () => new Response(null, { status: answer }));
