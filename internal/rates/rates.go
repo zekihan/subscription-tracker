@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zekihan/subscription-tracker/internal/caught"
 	"github.com/zekihan/subscription-tracker/internal/date"
 	"github.com/zekihan/subscription-tracker/internal/money"
 	"github.com/zekihan/subscription-tracker/internal/store"
@@ -115,7 +116,7 @@ func (fetcher *Fetcher) Run(ctx context.Context, needs func(context.Context) (Ne
 
 		wanted, err := needs(ctx)
 		if err == nil {
-			err = fetcher.Update(ctx, wanted)
+			err = caught.Do(func() error { return fetcher.Update(ctx, wanted) })
 		}
 
 		if err != nil && ctx.Err() == nil {

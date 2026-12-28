@@ -12,6 +12,7 @@ import (
 
 	"github.com/zekihan/go-commons/metrics"
 
+	"github.com/zekihan/subscription-tracker/internal/caught"
 	"github.com/zekihan/subscription-tracker/internal/tracker"
 )
 
@@ -66,6 +67,17 @@ func (srv *Server) api(w http.ResponseWriter, r *http.Request) {
 
 	r = metrics.WithRoute(r, route)
 
+	err := caught.Do(func() error {
+		srv.answer(w, r, route)
+
+		return nil
+	})
+	if err != nil {
+		writeResult(w, r, nil, err)
+	}
+}
+
+func (srv *Server) answer(w http.ResponseWriter, r *http.Request, route string) {
 	switch route {
 	case routeSnapshot:
 		value, err := srv.deps.Service.Snapshot(r.Context())

@@ -3,11 +3,14 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/zekihan/subscription-tracker/internal/caught"
 	"github.com/zekihan/subscription-tracker/internal/date"
 )
 
@@ -240,4 +243,31 @@ func TestHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestAPanicRollsBack(t *testing.T) {
+	t.Parallel()
+
+	st := open(t)
+
+	err := st.Write(t.Context(), func(ctx context.Context, tx *Tx) error {
+		saveErr := tx.SaveRates(ctx, []Rate{{"USD", "50", day(t, "2026-12-01")}})
+		if saveErr != nil {
+			return saveErr
+		}
+
+		panic("private")
+	})
+	if !errors.Is(err, caught.Err) || strings.Contains(err.Error(), "private") {
+		t.Errorf("answered %v", err)
+	}
+
+	write(t, st, func(ctx context.Context, tx *Tx) error {
+		newest, readErr := tx.NewestRate(ctx)
+		if newest != nil {
+			t.Errorf("a rate of %s is there", newest)
+		}
+
+		return readErr
+	})
 }

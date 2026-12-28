@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -33,6 +34,8 @@ type fixture struct {
 	t       *testing.T
 	idp     *mockidp.Server
 	handler http.Handler
+	// Broken makes the service panic.
+	broken *atomic.Bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -75,7 +78,12 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 
+	broken := new(atomic.Bool)
 	svc := tracker.NewService(st, time.UTC, func() time.Time {
+		if broken.Load() {
+			panic("private")
+		}
+
 		return time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
 	}, nil)
 	srv := New(Options{
@@ -88,7 +96,9 @@ func newFixture(t *testing.T) *fixture {
 		Ping: func(r *http.Request) error { return st.DB().PingContext(r.Context()) },
 	})
 
-	return &fixture{t: t, idp: idp, handler: srv.MetricsRegistry().Middleware(srv.Handler())}
+	return &fixture{
+		t: t, idp: idp, handler: srv.MetricsRegistry().Middleware(srv.Handler()), broken: broken,
+	}
 }
 
 func (fix *fixture) request(
@@ -311,4 +321,24 @@ func TestConnectorsAreNamed(t *testing.T) {
 		history.Changes[1].By != "Claude" {
 		t.Errorf("history = %+v", history.Changes)
 	}
+}
+
+func TestAPanicIsAnInternalError(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t)
+	fix.broken.Store(true)
+
+	for range 2 {
+		fix.expect(fix.request(http.MethodGet, "/api/snapshot", "", signedIn()),
+			http.StatusInternalServerError, `"code":"internal"`)
+		fix.expect(fix.request(http.MethodPost, "/api/ops", addition, signedIn()),
+			http.StatusInternalServerError, `"code":"internal"`)
+	}
+
+	fix.broken.Store(false)
+	fix.expect(fix.request(http.MethodGet, "/api/snapshot", "", signedIn()), http.StatusOK,
+		`"subscriptions":[]`)
+	fix.expect(fix.request(http.MethodPost, "/api/ops", addition, signedIn()), http.StatusOK,
+		`"ok":true`)
 }

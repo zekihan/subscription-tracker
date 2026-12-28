@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -218,6 +219,79 @@ func TestConnectors(t *testing.T) {
 	} {
 		if got := actorOf(id); got != want {
 			t.Errorf("actorOf(%q) = %s", id, got)
+		}
+	}
+}
+
+func TestAPanicIsAnswered(t *testing.T) {
+	t.Parallel()
+
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "tracker.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = st.Close() })
+
+	var broken atomic.Bool
+
+	clock := func() time.Time {
+		if broken.Load() {
+			panic("private")
+		}
+
+		return time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	}
+
+	// Without a service the panic comes before the transaction.
+	for name, svc := range map[string]*tracker.Service{
+		"in a transaction": tracker.NewService(st, time.UTC, clock, nil), "outside": nil,
+	} {
+		server := httptest.NewServer(NewHandler(svc))
+		t.Cleanup(server.Close)
+
+		session, connectErr := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil).
+			Connect(t.Context(), &sdk.StreamableClientTransport{
+				Endpoint: server.URL, DisableStandaloneSSE: true,
+			}, nil)
+		if connectErr != nil {
+			t.Fatal(connectErr)
+		}
+
+		t.Cleanup(func() { _ = session.Close() })
+
+		call := func(tool, input string) *sdk.CallToolResult {
+			result, callErr := session.CallTool(t.Context(), &sdk.CallToolParams{
+				Name: tool, Arguments: json.RawMessage(input),
+			})
+			if callErr != nil {
+				t.Fatalf("%s: %v", name, callErr)
+			}
+
+			return result
+		}
+
+		broken.Store(true)
+
+		for _, tool := range []string{"get_overview", "save_payment_method"} {
+			result := call(tool, map[string]string{
+				"get_overview": `{}`, "save_payment_method": `{"name":"Card"}`,
+			}[tool])
+			if text := result.Content[0].(*sdk.TextContent).Text; !result.IsError ||
+				text != "The request could not be completed." {
+				t.Errorf("%s, %s: %q", name, tool, text)
+			}
+		}
+
+		broken.Store(false)
+
+		if svc == nil {
+			continue
+		}
+
+		if result := call("list_payment_methods", `{}`); result.IsError ||
+			len(result.StructuredContent.(map[string]any)["payment_methods"].([]any)) != 0 {
+			t.Errorf("after the panic: %+v", result.StructuredContent)
 		}
 	}
 }

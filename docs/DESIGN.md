@@ -650,6 +650,8 @@ rules run only on the server. The exact shapes of `/api` and the tools go into
   of section 5. [check.py](rules/check.py) runs it on the worked
   example, the edge cases, receipts and statement lines in random order, and random
   histories of real charges, in which no month may be wrong unless something waits. The
+- **Mistakes in the program.** A panic in a request or a tool is answered as an internal
+  error and logged, its transaction is rolled back, and the process goes on.
   checks become the app's first test fixtures. Neither file is production code.
 
 ## 10. Edge cases

@@ -9,6 +9,8 @@ import (
 
 	"github.com/jmoiron/sqlx"
 	"github.com/zekihan/go-commons/sqlitestore"
+
+	"github.com/zekihan/subscription-tracker/internal/caught"
 )
 
 // Store wraps the shared SQLite store with the app's migrations and queries.
@@ -44,19 +46,20 @@ func (st *Store) Close() error {
 	return nil
 }
 
-// Read runs run in a read-only transaction.
+// Read runs run in a read-only transaction. A panic in it is an error.
 func (st *Store) Read(ctx context.Context, run func(context.Context, *Tx) error) error {
 	//nolint:wrapcheck // The callback'st errors are already wrapped.
 	return st.inner.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		return run(ctx, &Tx{inner: tx})
+		return caught.Do(func() error { return run(ctx, &Tx{inner: tx}) })
 	})
 }
 
-// Write runs run in a write transaction.
+// Write runs run in a write transaction. A panic in it is an error, and rolls
+// back.
 func (st *Store) Write(ctx context.Context, run func(context.Context, *Tx) error) error {
 	//nolint:wrapcheck // The callback'st errors are already wrapped.
 	return st.inner.Write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		return run(ctx, &Tx{inner: tx})
+		return caught.Do(func() error { return run(ctx, &Tx{inner: tx}) })
 	})
 }
 

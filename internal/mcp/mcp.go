@@ -15,6 +15,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/zekihan/subscription-tracker/internal/caught"
 	"github.com/zekihan/subscription-tracker/internal/tracker"
 )
 
@@ -99,17 +100,28 @@ func NewServer(svc *tracker.Service, actor string) *sdk.Server {
 				},
 			},
 			func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-				output, err := run(tracker.WithActor(ctx, actor), req.Params.Arguments)
+				var result *sdk.CallToolResult
+
+				err := caught.Do(func() error {
+					output, err := run(tracker.WithActor(ctx, actor), req.Params.Arguments)
+					if err != nil {
+						return err
+					}
+
+					result = &sdk.CallToolResult{
+						Content: []sdk.Content{
+							&sdk.TextContent{Text: summary(tool.name, output)},
+						},
+						StructuredContent: output,
+					}
+
+					return nil
+				})
 				if err != nil {
 					return failure(ctx, tool.name, err), nil
 				}
 
-				return &sdk.CallToolResult{
-					Content: []sdk.Content{
-						&sdk.TextContent{Text: summary(tool.name, output)},
-					},
-					StructuredContent: output,
-				}, nil
+				return result, nil
 			},
 		)
 	}
