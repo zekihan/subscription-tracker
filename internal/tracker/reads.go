@@ -63,7 +63,9 @@ func (svc *Service) GetOverview(ctx context.Context, input *OverviewInput) (Over
 			return Overview{}, err
 		}
 
-		month := current.month(subs, current.today.Month(), false)
+		upcoming := current.upcoming(subs, rules.UpcomingDays)
+		used := upcomingCurrencies(upcoming)
+		month := current.month(subs, current.today.Month(), false, used)
 		lines, more := mostUrgent(current.toCheck())
 		overview := Overview{
 			Today:            current.today,
@@ -76,16 +78,18 @@ func (svc *Service) GetOverview(ctx context.Context, input *OverviewInput) (Over
 			Missing:          month.Missing,
 			ToComeUnknown:    month.Unknown,
 			NotConverted:     month.NotConverted,
-			RatesFrom:        current.ratesFrom(subs),
+			RatesFrom:        nil,
 			ToCheck:          lines,
 			ToCheckMore:      more,
-			Upcoming:         current.upcoming(subs, rules.UpcomingDays),
+			Upcoming:         upcoming,
 		}
 
 		var sum int64
 
 		for _, sub := range subs {
 			view := current.view(sub)
+			used.addEstimate(&view)
+
 			if view.EstimatedMonthly != nil {
 				sum += view.EstimatedMonthly.Minor
 			} else {
@@ -97,22 +101,42 @@ func (svc *Service) GetOverview(ctx context.Context, input *OverviewInput) (Over
 
 		overview.EstimatedMonthly = home(sum)
 		overview.EstimatedYearly = home(sum * monthsOfYear)
+		overview.RatesFrom = current.ratesFrom(used)
 
 		return overview, nil
 	})
 }
 
-// ratesFrom returns the date of the oldest rate that estimates use, or nil when
-// everything is in TRY.
-func (current *state) ratesFrom(subs []*subscription) *date.Date {
+// A scheduled bill can use a different currency from today's price.
+type forecastCurrencies map[string]bool
+
+func (used forecastCurrencies) add(amount *Money) {
+	if amount != nil && amount.Minor != 0 && amount.Currency != money.Home {
+		used[amount.Currency] = true
+	}
+}
+
+func (used forecastCurrencies) addEstimate(view *Subscription) {
+	if view.Status != rules.StatusEnded && view.Status != rules.StatusPaused {
+		used.add(view.Expected)
+	}
+}
+
+func upcomingCurrencies(lines []Upcoming) forecastCurrencies {
+	used := make(forecastCurrencies)
+	for _, line := range lines {
+		used.add(line.Amount)
+	}
+
+	return used
+}
+
+// ratesFrom returns the oldest of the latest rates used in this answer.
+func (current *state) ratesFrom(used forecastCurrencies) *date.Date {
 	var oldest *date.Date
 
-	for _, sub := range subs {
-		if sub.Ended(current.today) {
-			continue
-		}
-
-		rate := current.rates.last(sub.CurrentPrice(current.today).Currency, current.today)
+	for currency := range used {
+		rate := current.rates.last(currency, current.today)
 		if rate != nil && (oldest == nil || rate.Date < *oldest) {
 			oldest = &rate.Date
 		}
@@ -162,14 +186,21 @@ func (svc *Service) ListSubscriptions(ctx context.Context, input *ListInput) (Li
 
 		output := ListOutput{
 			Subscriptions: make([]Subscription, 0, len(subs)), EstimatedMonthly: home(0),
-			Unknown: []UnknownCost{}, RatesFrom: current.ratesFrom(subs),
+			Unknown: []UnknownCost{}, RatesFrom: nil,
 		}
 
 		var sum int64
 
+		used := make(forecastCurrencies)
+
 		for _, sub := range subs {
 			view := current.view(sub)
 			output.Subscriptions = append(output.Subscriptions, view)
+			used.addEstimate(&view)
+
+			if view.NextCharge != nil {
+				used.add(view.NextCharge.Amount)
+			}
 
 			if view.EstimatedMonthly != nil {
 				sum += view.EstimatedMonthly.Minor
@@ -181,6 +212,7 @@ func (svc *Service) ListSubscriptions(ctx context.Context, input *ListInput) (Li
 		}
 
 		output.EstimatedMonthly = home(sum)
+		output.RatesFrom = current.ratesFrom(used)
 		slices.SortStableFunc(output.Subscriptions, func(left, right Subscription) int {
 			return compareNext(&left, &right)
 		})
@@ -330,21 +362,22 @@ func (svc *Service) MonthlyCosts(ctx context.Context, input *MonthsInput) (Month
 
 		var actual, scheduled int64
 
+		used := make(forecastCurrencies)
 		for month := from; month <= to; month++ {
-			view := current.month(subs, month, int(to-from) < listedMonths)
+			view := current.month(subs, month, int(to-from) < listedMonths, used)
 			if view.Actual != nil {
 				actual += view.Actual.Minor
 			}
 
 			if view.Scheduled != nil {
 				scheduled += view.Scheduled.Minor
-				output.RatesFrom = current.ratesFrom(subs)
 			}
 
 			output.Months = append(output.Months, view)
 		}
 
 		output.ActualTotal, output.ScheduledTotal = home(actual), home(scheduled)
+		output.RatesFrom = current.ratesFrom(used)
 
 		return output, nil
 	})
@@ -392,7 +425,9 @@ func monthRange(input *MonthsInput, this date.Month) (date.Month, date.Month, er
 
 // month adds up a month: what was charged up to today and what is still
 // scheduled in it.
-func (current *state) month(subs []*subscription, month date.Month, listed bool) Month {
+func (current *state) month(
+	subs []*subscription, month date.Month, listed bool, used forecastCurrencies,
+) Month {
 	view := Month{
 		Month: month, Actual: nil, Scheduled: nil, Missing: []Missing{},
 		NotConverted: []Unconverted{}, Unknown: []Named{}, Charges: nil,
@@ -415,6 +450,7 @@ func (current *state) month(subs []*subscription, month date.Month, listed bool)
 			for _, charge := range current.scheduled(sub, month) {
 				scheduled += add(&charge, left)
 				charges = append(charges, charge)
+				used.add(charge.Amount)
 
 				if charge.Amount == nil && !slices.Contains(view.Unknown, sub.named()) {
 					view.Unknown = append(view.Unknown, sub.named())
@@ -564,7 +600,7 @@ func (svc *Service) UpcomingCharges(
 
 		return UpcomingOutput{
 			Today: current.today, Upcoming: lines, Later: later,
-			RatesFrom: current.ratesFrom(subs),
+			RatesFrom: current.ratesFrom(upcomingCurrencies(lines)),
 		}, nil
 	})
 }
@@ -645,25 +681,35 @@ func (current *state) snapshot(ctx context.Context, zone string) (Snapshot, erro
 
 	snapshot := Snapshot{
 		Today: current.today, TimeZone: zone, GeneratedAt: exactly(current.now),
-		RatesFrom: current.ratesFrom(current.subs), Currencies: money.Currencies(),
+		RatesFrom: nil, Currencies: money.Currencies(),
 		Subscriptions:  make([]SnapshotSubscription, 0, len(current.subs)),
 		PaymentMethods: current.methodUses(), ToCheck: current.toCheck(),
 		Upcoming: current.upcoming(current.subs, rules.UpcomingDays), History: history,
 		Revs: revs,
 	}
 	until := (current.today.Month() + scheduledMonths).Last()
+	used := upcomingCurrencies(snapshot.Upcoming)
 
 	for _, sub := range current.subs {
 		view := SnapshotSubscription{
 			SubscriptionDetail: current.detail(sub), Scheduled: []Coming{},
 		}
+		used.addEstimate(&view.Subscription)
+
+		if view.NextCharge != nil {
+			used.add(view.NextCharge.Amount)
+		}
+
 		for _, row := range sub.Scheduled(current.today, until) {
-			view.Scheduled = append(view.Scheduled, sub.coming(row.On, row.Price, row.Amount))
+			line := sub.coming(row.On, row.Price, row.Amount)
+			used.add(line.Amount)
+			view.Scheduled = append(view.Scheduled, line)
 		}
 
 		snapshot.Subscriptions = append(snapshot.Subscriptions, view)
 	}
 
+	snapshot.RatesFrom = current.ratesFrom(used)
 	slices.SortStableFunc(snapshot.Subscriptions, func(left, right SnapshotSubscription) int {
 		return compareNext(&left.Subscription, &right.Subscription)
 	})

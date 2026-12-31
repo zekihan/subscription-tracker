@@ -327,6 +327,56 @@ func TestZeroIsNoDifference(t *testing.T) {
 	})
 }
 
+func TestRatesForScheduledPrices(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+	fixture.rates = nil
+
+	err := fixture.store.Write(t.Context(), func(ctx context.Context, tx *store.Tx) error {
+		return tx.SaveRates(ctx, []store.Rate{
+			{Currency: "USD", Date: day("2026-12-02"), Rate: "7"},
+			{Currency: "EUR", Date: day("2026-12-20"), Rate: "8"},
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.add("plan", `{"name":"Plan","amount":"10","interval_unit":"month",
+		"first_charge_on":"2026-10-05"}`)
+	fixture.must(OpChangePrice,
+		`{"id":"{plan}","from":"2027-01-01","amount":"2","currency":"USD"}`)
+	fixture.must(OpChangePrice,
+		`{"id":"{plan}","from":"2027-02-01","amount":"3","currency":"EUR"}`)
+
+	fixture.check(fixture.must("get_overview", `{}`), map[string]any{
+		"rates_from": "2026-12-02", "upcoming.0.cost.text": "14,00 TRY",
+	})
+	fixture.check(fixture.must("list_subscriptions", `{}`), map[string]any{
+		"rates_from": "2026-12-02", "subscriptions.0.next_charge.cost.text": "14,00 TRY",
+	})
+	fixture.check(fixture.must("upcoming_charges", `{"within_days":90}`), map[string]any{
+		"rates_from": "2026-12-02", "upcoming.1.cost.text": "24,00 TRY",
+	})
+	fixture.check(fixture.must("monthly_costs", `{}`), map[string]any{"rates_from": nil})
+	fixture.check(fixture.must("monthly_costs", `{"from":"2027-01","to":"2027-01"}`),
+		map[string]any{"rates_from": "2026-12-02", "scheduled_total.text": "14,00 TRY"})
+	fixture.check(fixture.must("monthly_costs", `{"from":"2027-02","to":"2027-02"}`),
+		map[string]any{"rates_from": "2026-12-20", "scheduled_total.text": "24,00 TRY"})
+	fixture.check(fixture.must("monthly_costs", `{"from":"2026-12","to":"2027-03"}`),
+		map[string]any{"rates_from": "2026-12-02", "months.1.charges": nil})
+
+	snapshot, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if snapshot.RatesFrom == nil || *snapshot.RatesFrom != day("2026-12-02") {
+		t.Errorf("snapshot rates from %v, want 2026-12-02", snapshot.RatesFrom)
+	}
+}
+
 func TestAMissingBillAtTheRateOfItsDate(t *testing.T) {
 	t.Parallel()
 
