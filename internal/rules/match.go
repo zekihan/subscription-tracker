@@ -58,7 +58,8 @@ func (sub *Subscription) sort() *sorting {
 		return sub.sorted
 	}
 
-	receipts, mails, repeats := sub.receipts()
+	confirmed := sub.confirmedPairs()
+	receipts, mails, repeats := sub.receipts(confirmed)
 
 	twice := make(map[*Record]bool)
 
@@ -86,7 +87,7 @@ func (sub *Subscription) sort() *sorting {
 	// Set before the checks below, which use the billing dates found so far.
 	sub.sorted = result
 
-	sub.check(result, sub.pair(receipts, lines, mails))
+	sub.check(result, sub.pair(receipts, lines, mails, confirmed))
 
 	for _, record := range sub.Charges {
 		if !twice[record] || repeats[record] != nil {
@@ -118,8 +119,36 @@ func (sub *Subscription) sort() *sorting {
 	return result
 }
 
+// confirmedPairs returns the line for each receipt the owner paired. The
+// answer can be on either record and a correction can make it inapplicable.
+func (sub *Subscription) confirmedPairs() map[*Record]*Record {
+	pairs := make(map[*Record]*Record)
+
+	for _, one := range sub.Charges {
+		if one.Removed() || one.PairWith == "" {
+			continue
+		}
+
+		other := sub.Find(one.PairWith)
+		if other == nil || other.Removed() || one.Source == other.Source ||
+			one.refund() != other.refund() {
+			continue
+		}
+
+		if one.Source == Receipt {
+			pairs[one] = other
+		} else if other.PairWith == "" {
+			pairs[other] = one
+		}
+	}
+
+	return pairs
+}
+
 // receipts returns the receipts without repeats, each with all its mails.
-func (sub *Subscription) receipts() ([]*Record, map[*Record][]*Record, map[*Record]*Record) {
+func (sub *Subscription) receipts(
+	confirmed map[*Record]*Record,
+) ([]*Record, map[*Record][]*Record, map[*Record]*Record) {
 	var all, kept []*Record
 
 	for _, record := range sub.Charges {
@@ -135,18 +164,34 @@ func (sub *Subscription) receipts() ([]*Record, map[*Record][]*Record, map[*Reco
 
 	for _, record := range all {
 		index := -1
-		if !record.Accepted && record.PairWith == "" {
+		if !record.Accepted && record.PairWith == "" || confirmed[record] != nil {
 			index = slices.IndexFunc(kept, func(first *Record) bool {
+				if confirmed[record] != nil && (first.Accepted || confirmed[first] != nil) {
+					return false
+				}
+
 				return slices.ContainsFunc(mails[first], func(mail *Record) bool {
 					return sub.repeats(first, record, mail.On)
 				})
 			})
 		}
 
-		if index < 0 {
+		switch {
+		case index < 0:
 			kept = append(kept, record)
-			mails[record] = append(mails[record], record)
-		} else {
+			mails[record] = []*Record{record}
+		case confirmed[record] != nil:
+			// Keep the paired receipt even when another mail came earlier.
+			first := kept[index]
+			kept[index] = record
+			mails[record] = append([]*Record{record}, mails[first]...)
+
+			for _, mail := range mails[first] {
+				repeats[mail] = record
+			}
+
+			delete(mails, first)
+		default:
 			repeats[record] = kept[index]
 			mails[kept[index]] = append(mails[kept[index]], record)
 		}
@@ -156,7 +201,9 @@ func (sub *Subscription) receipts() ([]*Record, map[*Record][]*Record, map[*Reco
 }
 
 // pair joins receipts and statement lines that are one charge.
-func (sub *Subscription) pair(receipts, lines []*Record, mails map[*Record][]*Record) []*Charge {
+func (sub *Subscription) pair(
+	receipts, lines []*Record, mails map[*Record][]*Record, confirmed map[*Record]*Record,
+) []*Charge {
 	var charges []*Charge
 
 	used := make(map[*Record]bool)
@@ -169,10 +216,7 @@ func (sub *Subscription) pair(receipts, lines []*Record, mails map[*Record][]*Re
 	}
 
 	for _, receipt := range receipts {
-		// A line has one partner. An answer from before a correction can name
-		// what isn't a line any more.
-		if line := sub.answered(receipt, lines); line != nil && !line.Removed() && !used[line] &&
-			line.Source == Statement && line.refund() == receipt.refund() {
+		if line := confirmed[receipt]; line != nil && !used[line] {
 			join(receipt, line)
 		}
 	}
@@ -199,21 +243,6 @@ func (sub *Subscription) pair(receipts, lines []*Record, mails map[*Record][]*Re
 	}
 
 	return charges
-}
-
-// answered returns the line that the owner said is the same charge.
-func (sub *Subscription) answered(receipt *Record, lines []*Record) *Record {
-	if receipt.PairWith != "" {
-		return sub.Find(receipt.PairWith)
-	}
-
-	for _, line := range lines {
-		if line.PairWith == receipt.ID {
-			return line
-		}
-	}
-
-	return nil
 }
 
 // mixed reports an extra receipt with a line that isn't recorded as extra.
