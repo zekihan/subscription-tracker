@@ -332,6 +332,34 @@ func (sub *Subscription) NextBillingDate(today date.Date) date.Date {
 	return today
 }
 
+// billingForChange keeps the old schedule for backdated prices. Otherwise a
+// trial or a move can put the next bill on a later price's first charge date.
+func (sub *Subscription) billingForChange(base *Price, start date.Date) Billing {
+	bill := Billing{Price: base, On: base.OnOrAfter(start)}
+	if start < base.First {
+		return bill
+	}
+
+	for _, next := range sub.Ordered() {
+		if next.First <= bill.Price.First || !sub.Applies(next) {
+			continue
+		}
+
+		if _, ends := sub.Stop(bill.Price); ends {
+			break
+		}
+
+		free := bill.Price.Free() && bill.On > bill.Price.First
+		if bill.On < next.First && !free && !sub.moved(bill) {
+			break
+		}
+
+		bill = Billing{Price: next, On: next.First}
+	}
+
+	return bill
+}
+
 // ChangePrice adds a price from a day on, or replaces the one that starts on
 // the same day. The billing day stays unless the interval changes or move is
 // set. The flag is false when the price is like that already.
@@ -354,7 +382,14 @@ func (sub *Subscription) ChangePrice(
 
 	keeps := !move && price.Unit == base.Unit && price.Count == base.Count
 	if keeps {
-		price.First, price.Day = base.OnOrAfter(start), base.billingDay()
+		bill := sub.billingForChange(base, start)
+		if bill.Price != base {
+			base = bill.Price
+			price = *base
+			terms(&price)
+		}
+
+		price.First, price.Day = bill.On, base.billingDay()
 	} else {
 		price.First = start
 	}

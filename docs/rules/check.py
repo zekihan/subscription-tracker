@@ -846,6 +846,22 @@ record(s, receipt(D(2026, 12, 28), 90000, "TRY"))
 eq("the next price paid early", s.monthly_estimate(D(2026, 12, 30)), 10000)
 
 # prices and end dates
+s = plan(F, 1000, "TRY", D(2026, 11, 20))
+s.prices.append(Price(jan, F, 1000, "TRY", "month"))
+change_price(s, D(2027, 1, 1), amount=1200)
+eq("one charge on the new billing day", month(s, 2027, 1, D(2027, 2, 1)), 1200)
+s = plan(F, 0, "TRY", D(2026, 12, 15))
+s.prices.append(Price(D(2027, 2, 28), F, 1000, "TRY", "month", day=31))
+change_price(s, D(2027, 1, 1), amount=1200)
+eq(
+    "a change during a trial keeps the paid price's billing day",
+    [(on, p.amount) for on, p in s.due(D(2027, 3, 31)) if on > today],
+    [(D(2027, 2, 28), 1200), (D(2027, 3, 31), 1200)],
+)
+s = plan(F, 1000, "TRY", D(2026, 11, 20))
+s.prices.append(Price(jan, F, 1000, "USD", "month"))
+change_price(s, D(2027, 1, 1), amount=1200)
+eq("the planned currency stays", month(s, 2027, 1, D(2027, 2, 1)), 60000)
 s = plan(F, 10000, "TRY", D(2026, 1, 14))
 s.end_dates = [D(2026, 4, 10)]
 eq(

@@ -809,6 +809,25 @@ func TestTrials(t *testing.T) {
 	}
 }
 
+func TestChangingTheNextScheduledPrice(t *testing.T) {
+	t.Parallel()
+
+	sub := withPrices(monthly("2026-11-20", 1000, "TRY"), monthly(jan, 1000, "TRY"))
+	accept(t, "change", change(sub, "2027-01-01", false, amountOf(1200)))
+	check(t, "only the new billing day", upcomingDates(sub, today, 30), []string{jan})
+	check(t, "one January charge", inMonth(sub, "2027-01", "2027-02-01"), int64(1200))
+
+	sub = trialPlan("2026-12-15", "2027-02-28")
+	sub.Prices[1].Day = 31
+	accept(t, "change during a trial", change(sub, "2027-01-01", false, amountOf(1200)))
+	check(t, "the paid price keeps its billing day", upcomingDates(sub, today, 100),
+		[]string{"2027-02-28", "2027-03-31"})
+
+	sub = withPrices(monthly("2026-11-20", 1000, "TRY"), monthly(jan, 1000, "USD"))
+	accept(t, "change only the amount", change(sub, "2027-01-01", false, amountOf(1200)))
+	check(t, "the planned currency stays", inMonth(sub, "2027-01", "2027-02-01"), int64(60000))
+}
+
 func TestPriceChanges(t *testing.T) {
 	t.Parallel()
 

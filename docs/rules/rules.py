@@ -819,6 +819,16 @@ def change_price(sub: Subscription, start: date, move: bool = False, **new) -> s
     interval = new.get("unit", base.unit), new.get("count", base.count)
     keeps = interval == (base.unit, base.count) and not move
     first = base.on_or_after(start) if keeps else start
+    if keeps and start >= base.first:
+        for price in prices:
+            if price.first <= base.first or not sub.applies(price):
+                continue
+            if sub.stop(base)[1]:
+                break
+            free = base.kind == "fixed" and base.amount == 0 and first > base.first
+            if first < price.first and not free and not sub.moved(first, base):
+                break
+            base, first = price, price.first
     stop, is_end = sub.stop(base)
     if is_end and stop <= first:
         return "resume instead"

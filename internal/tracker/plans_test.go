@@ -160,6 +160,36 @@ func TestResumingWithANewPriceBeforeTheEnd(t *testing.T) {
 	})
 }
 
+func TestChangingTheFirstPaymentAfterATrial(t *testing.T) {
+	t.Parallel()
+
+	for _, when := range []string{`"first_charge_on":"2027-01-05"`, `"from":"2027-01-01"`} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newApp(t)
+			fixture.add("trial", `{"name":"Trial","amount":"10","interval_unit":"month",
+				"trial_started_on":"2026-12-15","first_charge_on":"2027-01-05"}`)
+
+			input := `{"id":"{trial}","amount":"12",` + when + `}`
+			first := fixture.must(OpChangePrice, input)
+			fixture.check(first, map[string]any{
+				"changed": true, "price.first_charge_on": "2027-01-05",
+			})
+			fixture.check(fixture.must(OpChangePrice, input), map[string]any{
+				"changed": false, "change_id": first["change_id"],
+			})
+
+			fixture.now = fixture.now.AddDate(0, 1, 4)
+			fixture.check(fixture.must("monthly_costs", `{"from":"2027-01","to":"2027-01"}`),
+				map[string]any{
+					"months.0.charges.len": 1, "months.0.charges.0.date": "2027-01-05",
+					"actual_total.minor": float64(1200),
+				})
+		})
+	}
+}
+
 func TestCanceledTrialWithoutARate(t *testing.T) {
 	t.Parallel()
 
