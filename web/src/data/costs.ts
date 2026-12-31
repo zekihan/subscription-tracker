@@ -120,10 +120,14 @@ export function estimate(subs: Subscription[]): Estimate {
   };
 }
 
-/** The first month with a charge, or this one. */
+/** The first month with a charge or a missing bill, or this one. */
 export function firstMonth(snapshot: Snapshot): string {
-  return snapshot.subscriptions.flatMap(sub => sub.charges.map(charge => monthOf(charge.date)))
-    .reduce((first, month) => (month < first ? month : first), monthOf(snapshot.today));
+  let first = snapshot.today;
+  for (const sub of snapshot.subscriptions) {
+    for (const charge of sub.charges) if (charge.date < first) first = charge.date;
+    for (const bill of sub.missing) if (bill.billing_date < first) first = bill.billing_date;
+  }
+  return monthOf(first);
 }
 
 /** Round numbers for the axis, from the lowest value or 0 to at least the highest one. */
