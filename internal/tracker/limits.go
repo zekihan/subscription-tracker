@@ -162,7 +162,8 @@ func nearest(lines []Upcoming) ([]Upcoming, *LaterCharges) {
 		return lines, nil
 	}
 
-	later := LaterCharges{From: date.Max, Count: 0}
+	var later LaterCharges
+
 	most := len(lines) - maxUpcoming
 	left := make([]Upcoming, 0, maxUpcoming)
 
@@ -176,6 +177,10 @@ func nearest(lines []Upcoming) ([]Upcoming, *LaterCharges) {
 		}
 
 		left = append(left, line)
+	}
+
+	if later.Count == 0 {
+		return lines, nil
 	}
 
 	slices.Reverse(left)

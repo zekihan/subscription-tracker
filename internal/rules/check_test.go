@@ -462,6 +462,30 @@ func TestRemovedCharges(t *testing.T) {
 	check(t, "a removed charge takes its repeats along", state(sub), " / ")
 }
 
+func TestEarlierRepeatsOfAPairedReceipt(t *testing.T) {
+	t.Parallel()
+
+	sub := variable("2026-12-01", "TRY")
+	record(sub, receiptIn("2026-12-15", 1000, "TRY", kind(Extra)))
+	record(sub, line("2026-12-16", 1200, kind(Extra)))
+	bill, entry := sub.Charges[0], sub.Charges[1]
+	accept(t, "pair", sub.Pair(bill, entry))
+	record(sub, receiptIn("2026-12-09", 1000, "TRY", kind(Extra)))
+	record(sub, receiptIn("2026-12-03", 1000, "TRY", kind(Extra)))
+	check(t, "one chain", state(sub), "2026-12-16 1200 extra / ")
+	check(t, "first mail repeats the paired one", sub.RepeatOf(last(sub)) == bill, true)
+	accept(t, "the owner counts the first mail separately", sub.Add(last(sub)))
+	check(t, "two charges", state(sub), "2026-12-03 1000 extra, 2026-12-16 1200 extra / ")
+
+	sub = withPrices(monthly("2026-12-01", 0, "TRY"))
+	record(sub, receiptIn("2026-12-05", 1000, "TRY"))
+	record(sub, line("2026-12-06", 1200))
+	accept(t, "pair from the statement", sub.Pair(sub.Charges[1], sub.Charges[0]))
+	record(sub, receiptIn("2026-12-04", 1000, "TRY"))
+	check(t, "the same receipt stays paired", sub.RepeatOf(last(sub)) == sub.Charges[0], true)
+	check(t, "the statement still counts", state(sub), "2026-12-06 1200 regular / ")
+}
+
 func TestCorrections(t *testing.T) {
 	t.Parallel()
 
@@ -807,6 +831,25 @@ func TestTrials(t *testing.T) {
 			record(sub, receipt("2027-01-02", amount)), want)
 		check(t, time.January.String(), inMonth(sub, "2027-01", "2027-01-31"), int64(100000))
 	}
+}
+
+func TestChangingTheNextScheduledPrice(t *testing.T) {
+	t.Parallel()
+
+	sub := withPrices(monthly("2026-11-20", 1000, "TRY"), monthly(jan, 1000, "TRY"))
+	accept(t, "change", change(sub, "2027-01-01", false, amountOf(1200)))
+	check(t, "only the new billing day", upcomingDates(sub, today, 30), []string{jan})
+	check(t, "one January charge", inMonth(sub, "2027-01", "2027-02-01"), int64(1200))
+
+	sub = trialPlan("2026-12-15", "2027-02-28")
+	sub.Prices[1].Day = 31
+	accept(t, "change during a trial", change(sub, "2027-01-01", false, amountOf(1200)))
+	check(t, "the paid price keeps its billing day", upcomingDates(sub, today, 100),
+		[]string{"2027-02-28", "2027-03-31"})
+
+	sub = withPrices(monthly("2026-11-20", 1000, "TRY"), monthly(jan, 1000, "USD"))
+	accept(t, "change only the amount", change(sub, "2027-01-01", false, amountOf(1200)))
+	check(t, "the planned currency stays", inMonth(sub, "2027-01", "2027-02-01"), int64(60000))
 }
 
 func TestPriceChanges(t *testing.T) {

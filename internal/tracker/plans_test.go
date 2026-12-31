@@ -75,6 +75,42 @@ func TestChangeIDOfARepeatedRequest(t *testing.T) {
 		map[string]any{"changed": false, "change_id": nil})
 }
 
+func TestRepeatOfAPairedReceipt(t *testing.T) {
+	t.Parallel()
+
+	for _, on := range []string{"2026-12-04", "2026-12-07"} {
+		t.Run(on, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newApp(t)
+			fixture.add("plan", `{"name":"Plan","kind":"variable","interval_unit":"month",
+				"first_charge_on":"2026-12-01"}`)
+
+			both := fixture.must(OpRecordCharges, `{"id":"{plan}","charges":[
+				{"kind":"extra","date":"2026-12-05","amount":"10","currency":"TRY"},
+				{"kind":"extra","date":"2026-12-06","amount":"12","source":"statement"}]}`)
+			fixture.ids["receipt"] = at(both, "results.0.charge_ids.0").(string)
+			fixture.ids["line"] = at(both, "results.1.charge_ids.0").(string)
+			fixture.must(OpDecideCharge,
+				`{"charge_id":"{receipt}","other_id":"{line}","answer":"pair"}`)
+
+			mail := `{"id":"{plan}","charges":[
+				{"kind":"extra","date":"` + on + `","amount":"10","currency":"TRY"}]}`
+			fixture.check(fixture.must(OpRecordCharges, mail),
+				map[string]any{"results.0.result": ResultRepeat, "now_waiting.len": 0})
+			fixture.check(fixture.must(OpRecordCharges, mail),
+				map[string]any{"changed": false, "results.0.result": ResultAlreadyRecorded})
+			fixture.check(fixture.must("monthly_costs", `{}`),
+				map[string]any{"actual_total.minor": float64(1200), "months.0.charges.len": 1})
+			fixture.check(fixture.must("get_subscription", `{"id":"{plan}"}`), map[string]any{
+				"subscription.charges.0.receipt.id":     fixture.ids["receipt"],
+				"subscription.charges.0.statement.id":   fixture.ids["line"],
+				"subscription.charges.0.repeats.0.date": on,
+			})
+		})
+	}
+}
+
 func TestCorrectingOneOfAPair(t *testing.T) {
 	t.Parallel()
 
@@ -158,6 +194,36 @@ func TestResumingWithANewPriceBeforeTheEnd(t *testing.T) {
 	fixture.check(fixture.must("get_subscription", `{"id":"{spotify}"}`), map[string]any{
 		"subscription.prices.0.amount.text": "119,90 TRY", "subscription.prices.0.applies": true,
 	})
+}
+
+func TestChangingTheFirstPaymentAfterATrial(t *testing.T) {
+	t.Parallel()
+
+	for _, when := range []string{`"first_charge_on":"2027-01-05"`, `"from":"2027-01-01"`} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newApp(t)
+			fixture.add("trial", `{"name":"Trial","amount":"10","interval_unit":"month",
+				"trial_started_on":"2026-12-15","first_charge_on":"2027-01-05"}`)
+
+			input := `{"id":"{trial}","amount":"12",` + when + `}`
+			first := fixture.must(OpChangePrice, input)
+			fixture.check(first, map[string]any{
+				"changed": true, "price.first_charge_on": "2027-01-05",
+			})
+			fixture.check(fixture.must(OpChangePrice, input), map[string]any{
+				"changed": false, "change_id": first["change_id"],
+			})
+
+			fixture.now = fixture.now.AddDate(0, 1, 4)
+			fixture.check(fixture.must("monthly_costs", `{"from":"2027-01","to":"2027-01"}`),
+				map[string]any{
+					"months.0.charges.len": 1, "months.0.charges.0.date": "2027-01-05",
+					"actual_total.minor": float64(1200),
+				})
+		})
+	}
 }
 
 func TestCanceledTrialWithoutARate(t *testing.T) {

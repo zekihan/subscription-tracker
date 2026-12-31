@@ -220,6 +220,18 @@ class Subscription:
                 r.source,
             )
 
+        confirmed = {}
+        for one in self.records:
+            other = one.pair_with
+            if not other or one.removed or other.removed:
+                continue
+            if one.source == other.source or one.refund() != other.refund():
+                continue
+            if one.source == "receipt":
+                confirmed[one] = other
+            elif not other.pair_with:
+                confirmed[other] = one
+
         kept: list[Record] = []
         repeats: list[Record] = []
         mails: dict[int, tuple] = {}  # each kept receipt with its repeats
@@ -229,18 +241,24 @@ class Subscription:
         ):
             first = (
                 None
-                if r.accepted or r.pair_with
+                if (r.accepted or r.pair_with) and r not in confirmed
                 else next(
                     (
                         k
                         for k in kept
+                        if r not in confirmed or not (k.accepted or k in confirmed)
                         if any(repeats_of(self, k, r, m.on) for m in mails[id(k)])
                     ),
                     None,
                 )
             )
-            (repeats if first else kept).append(r)
-            mails[id(first or r)] = mails.get(id(first or r), ()) + (r,)
+            if first and r in confirmed:  # keep the paired receipt, even if it came later
+                kept[kept.index(first)] = r
+                repeats.append(first)
+                mails[id(r)] = (r,) + mails.pop(id(first))
+            else:
+                (repeats if first else kept).append(r)
+                mails[id(first or r)] = mails.get(id(first or r), ()) + (r,)
 
         def double(r: Record) -> bool:
             """One item read in two ways: as regular and extra, or with two printed amounts."""
@@ -270,10 +288,8 @@ class Subscription:
         )
         charges, used = [], set()
         for r in receipts:
-            x = r.pair_with or next((x for x in lines if x.pair_with is r), None)
-            # An answer from before a correction can name what isn't a line any more.
-            real = x and x.source == "statement" and x.refund() == r.refund()
-            if real and not x.removed and id(x) not in used:
+            x = confirmed.get(r)
+            if x and id(x) not in used:
                 charges.append(Charge(r, x, mails[id(r)][1:]))
                 used |= {id(r), id(x)}
         fits = sorted(
@@ -819,6 +835,16 @@ def change_price(sub: Subscription, start: date, move: bool = False, **new) -> s
     interval = new.get("unit", base.unit), new.get("count", base.count)
     keeps = interval == (base.unit, base.count) and not move
     first = base.on_or_after(start) if keeps else start
+    if keeps and start >= base.first:
+        for price in prices:
+            if price.first <= base.first or not sub.applies(price):
+                continue
+            if sub.stop(base)[1]:
+                break
+            free = base.kind == "fixed" and base.amount == 0 and first > base.first
+            if first < price.first and not free and not sub.moved(first, base):
+                break
+            base, first = price, price.first
     stop, is_end = sub.stop(base)
     if is_end and stop <= first:
         return "resume instead"

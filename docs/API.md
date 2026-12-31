@@ -163,7 +163,7 @@ interface Snapshot {
   today: string;
   time_zone: string;
   generated_at: string;             // with microseconds, so that a later one also sorts later
-  rates_from: string | null;        // the day of the newest rate in use
+  rates_from: string | null;        // oldest of the latest rates used for estimates and scheduled charges
   currencies: { [code: string]: number };  // decimals of each currency
   subscriptions: (SubscriptionDetail & { scheduled: Coming[] })[];
   payment_methods: (PaymentMethod & { subscriptions: Named[] })[];

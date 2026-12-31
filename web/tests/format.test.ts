@@ -92,6 +92,24 @@ test("months add up what the server calculated", () => {
   assert.equal(firstMonth(snapshot), "2026-11");
 });
 
+test("Costs can go back to a missing bill before the first recorded payment", () => {
+  const snapshot = emptySnapshot();
+  assert.equal(firstMonth(snapshot), "2026-12");
+
+  const plan = subscription("Plan", {
+    missing: [{ subscription_id: "Plan", name: "Plan", billing_date: "2025-10-05", about: null }],
+  });
+  plan.price.kind = "variable";
+  plan.price.amount = null;
+  plan.price.first_charge_on = "2025-10-05";
+  snapshot.subscriptions = [plan];
+  assert.equal(firstMonth(snapshot), "2025-10");
+
+  plan.charges = [charge("2026-12-05", 100, { state: "counted" })];
+  assert.equal(firstMonth(snapshot), "2025-10");
+  assert.equal(monthTotals(snapshot.subscriptions, firstMonth(snapshot), 1)[0].missing.length, 1);
+});
+
 test("a month says how often a plan was charged then", () => {
   const { price } = subscription("Editor");
   const sub = subscription("Editor", {
