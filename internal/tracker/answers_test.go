@@ -142,6 +142,28 @@ func TestSizeOfAnswers(t *testing.T) {
 	}
 }
 
+func TestUpcomingWhenAllChargesHaveToStay(t *testing.T) {
+	t.Parallel()
+
+	fixture := newApp(t)
+
+	for index := range 5 {
+		name := fmt.Sprintf("Plan %d", index)
+		fixture.add(name, fmt.Sprintf(`{"name":%q,"amount":"10","interval_unit":"day",
+			"interval_count":32,"first_charge_on":"2026-12-28","allow_similar":true}`, name))
+	}
+
+	input := `{"within_days":730}`
+	fixture.check(fixture.must("upcoming_charges", input),
+		map[string]any{"upcoming.len": 110, "later": nil})
+
+	fixture.add("monthly", `{"name":"Monthly","amount":"10","interval_unit":"month",
+		"first_charge_on":"2026-12-28"}`)
+	fixture.check(fixture.must("upcoming_charges", input), map[string]any{
+		"upcoming.len": 110, "later.count": float64(23), "later.from": "2027-01-28",
+	})
+}
+
 func TestOlderCharges(t *testing.T) {
 	t.Parallel()
 
